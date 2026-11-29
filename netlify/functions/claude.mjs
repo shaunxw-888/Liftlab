@@ -111,23 +111,29 @@ export default async (req) => {
   let body; try { body = await req.json(); } catch { return json(400, { error: 'Bad JSON' }); }
   const tool = TOOLS[body.task]; if (!tool) return json(400, { error: 'Unknown task' });
 
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({
-      model: MODEL, max_tokens: 1200, system: STYLE,
-      tools: [tool], tool_choice: { type: 'tool', name: tool.name },
-      messages: [{ role: 'user', content: PROMPTS[body.task](body.payload || {}) }]
-    })
-  });
-  if (!r.ok) {
-    const raw = await r.text(); let msg = raw.slice(0, 200);
-    try { msg = JSON.parse(raw).error?.message || msg; } catch { }
-    console.error('Anthropic error', r.status, raw.slice(0, 1000));
-    return json(502, { error: `Claude error ${r.status}: ${msg}` });
+  // This model doesn't accept a forced tool_choice, so offer the tool with "auto",
+  // tell Claude to always use it, and retry once if it answers in plain text.
+  const messages = [{ role: 'user', content: PROMPTS[body.task](body.payload || {}) + `\n\nRespond only by calling the ${tool.name} tool.` }];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: MODEL, max_tokens: 1500, system: STYLE + `\nAlways answer by calling the ${tool.name} tool. Never reply in plain text.`, tools: [tool], tool_choice: { type: 'auto' }, messages })
+    });
+    if (!r.ok) {
+      const raw = await r.text(); let msg = raw.slice(0, 200);
+      try { msg = JSON.parse(raw).error?.message || msg; } catch { }
+      console.error('Anthropic error', r.status, raw.slice(0, 1000));
+      return json(502, { error: `Claude error ${r.status}: ${msg}` });
+    }
+    const out = await r.json();
+    const call = out.content?.find(c => c.type === 'tool_use' && c.name === tool.name);
+    if (call) return json(200, call.input);
+    const text = (out.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+    const m = text.match(/\{[\s\S]*\}/);
+    if (m) { try { return json(200, JSON.parse(m[0])); } catch { } }
+    messages.push({ role: 'assistant', content: out.content?.length ? out.content : [{ type: 'text', text: text || '...' }] },
+      { role: 'user', content: `Please call the ${tool.name} tool with your answer.` });
   }
-  const out = await r.json();
-  const call = out.content?.find(c => c.type === 'tool_use');
-  if (!call) return json(502, { error: 'No structured answer' });
-  return json(200, call.input);
+  return json(502, { error: 'Claude did not return a structured answer. Try again.' });
 };
