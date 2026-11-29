@@ -120,7 +120,12 @@ export default async (req) => {
       messages: [{ role: 'user', content: PROMPTS[body.task](body.payload || {}) }]
     })
   });
-  if (!r.ok) return json(502, { error: `Claude error ${r.status}`, detail: (await r.text()).slice(0, 300) });
+  if (!r.ok) {
+    const raw = await r.text(); let msg = raw.slice(0, 200);
+    try { msg = JSON.parse(raw).error?.message || msg; } catch { }
+    console.error('Anthropic error', r.status, raw.slice(0, 1000));
+    return json(502, { error: `Claude error ${r.status}: ${msg}` });
+  }
   const out = await r.json();
   const call = out.content?.find(c => c.type === 'tool_use');
   if (!call) return json(502, { error: 'No structured answer' });
