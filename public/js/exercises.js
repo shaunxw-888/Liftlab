@@ -23,7 +23,7 @@ export const EQUIPMENT = {
   leg_press: 'Leg press', hack_squat: 'Hack squat', leg_ext: 'Leg extension',
   leg_curl_seated: 'Seated leg curl', pulldown: 'Lat pulldown', pullup_bar: 'Pull-up bar',
   chest_press: 'Chest press machine', preacher: 'Preacher bench', adductor: 'Adductor machine',
-  abductor: 'Abductor machine', seated_calf: 'Seated calf raise', back_ext: 'Back extension bench',
+  abductor: 'Abductor machine', hip_thrust_machine: 'Hip thrust machine (Booty Builder)', seated_calf: 'Seated calf raise', back_ext: 'Back extension bench',
   ab_wheel: 'Ab wheel', box: 'Plyo box', med_ball: 'Medicine ball', band: 'Resistance band'
 };
 
@@ -70,6 +70,7 @@ export const EXERCISES = [
   E({ id: 'deadlift', name: 'Deadlift', primary: ['hamstrings'], secondary: ['glutes', 'lowerBack', 'upperBack', 'traps', 'forearms'], equip: ['barbell'], loading: 'barbell', bar: 'olympic', type: 'compound', reps: [4, 8], rest: 210, inc: 5, reason: 'Whole posterior chain strength' }),
   E({ id: 'seated_leg_curl', name: 'Seated Leg Curl', primary: ['hamstrings'], equip: ['leg_curl_seated'], loading: 'machine', inc: 5, reps: [10, 15], rest: 90, reason: 'Beats lying curl (stretch position)' }),
   E({ id: 'nordic', name: 'Nordic Curl', primary: ['hamstrings'], equip: [], loading: 'bodyweight', reps: [4, 8], rest: 120, tags: ['athletic'], reason: 'Cuts hamstring injury risk for sprinting' }),
+  E({ id: 'hip_thrust_machine', name: 'Booty Builder Hip Thrust', primary: ['glutes'], secondary: ['hamstrings'], equip: ['hip_thrust_machine'], loading: 'plate', inc: 5, type: 'compound', reps: [8, 12], rest: 120, reason: 'Same movement as barbell, quicker setup, stable' }),
   E({ id: 'hip_thrust', name: 'Barbell Hip Thrust', primary: ['glutes'], secondary: ['hamstrings'], equip: ['barbell', 'bench'], loading: 'barbell', bar: 'olympic', type: 'compound', reps: [8, 12], rest: 150, reason: 'Heavy glute loading, low back stress' }),
   // Calves
   E({ id: 'standing_calf', name: 'Smith Machine Calf Raise', primary: ['calves'], equip: ['smith'], loading: 'barbell', bar: 'smith', reps: [8, 15], rest: 90, inc: 5, reason: 'Straight knee, pause in stretch' }),
@@ -138,6 +139,7 @@ export const START = {
   hack_squat: { ref: 'leg_press', ratio: 0.55 },
   seated_leg_curl: { ref: 'rdl', ratio: 0.45 },
   hip_thrust: { ref: 'rdl', ratio: 1.0 },
+  hip_thrust_machine: { ref: 'rdl', ratio: 0.8 },
   seated_calf: { ref: 'standing_calf', ratio: 0.5 },
   adductor_machine: { ref: 'leg_extension', ratio: 0.6 },
   abductor_machine: { ref: 'leg_extension', ratio: 0.6 },
@@ -157,3 +159,6 @@ export const START = {
 };
 
 export const DEFAULT_EQUIPMENT = Object.keys(EQUIPMENT);
+// Equipment added after launch: switched on once for existing profiles.
+export const EQUIPMENT_VERSION = 2;
+export const NEW_EQUIPMENT = { 2: ['hip_thrust_machine'] };

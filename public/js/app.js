@@ -1,4 +1,4 @@
-import { EX, EXERCISES, MUSCLES, EQUIPMENT, DEFAULT_EQUIPMENT } from './exercises.js';
+import { EX, EXERCISES, MUSCLES, EQUIPMENT, DEFAULT_EQUIPMENT, EQUIPMENT_VERSION, NEW_EQUIPMENT } from './exercises.js';
 import * as E from './engine.js';
 import * as DB from './store.js';
 import { muscleIcon, recoveryMap, heatColor } from './bodymap.js';
@@ -160,7 +160,7 @@ function setupScreen(first) {
       ${bw ? `<p class="muted small">Last: ${bw.kg} kg on ${shortDate(bw.at)}</p>` : ''}</section>
       <section class="card"><h3>Excluded exercises</h3>${S.excluded.length ? S.excluded.map(id => `<div class="row"><span>${EX[id]?.name || id}</span><button class="btn small" data-a="unexclude" data-v="${id}">Restore</button></div>`).join('') : '<p class="muted small">None</p>'}</section>` : ''}
     <button class="btn primary big wide" data-a="saveSetup" ${S.busy ? 'disabled' : ''}>${S.busy === 'goals' ? '<span class="spinner sm"></span> Claude is updating your plan' : first ? 'Build my week' : 'Save'}</button>
-    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.3.2</p>' : ''}
+    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.4</p>' : ''}
     <div class="spacer"></div></div>`;
 }
 
@@ -1020,6 +1020,11 @@ function applyProfile(p) {
   S.equipment = S.equipment?.length ? S.equipment : [...DEFAULT_EQUIPMENT];
   S.excluded ||= []; S.boosted ||= []; S.gameSkips ||= []; S.games ||= []; S.soreness ||= {}; S.notes ||= {}; S.barOverrides ||= {}; S.bodyweight ||= []; S.reviews ||= {}; S.mobilityLog ||= [];
   if (S.settings && !S.settings.goals) S.settings = { ...S.settings, goals: E.goalsOf(S) };
+  const ev = S.equipVer || 1;
+  if (S.settings && ev < EQUIPMENT_VERSION) {
+    for (let v = ev + 1; v <= EQUIPMENT_VERSION; v++) S.equipment = [...new Set([...S.equipment, ...(NEW_EQUIPMENT[v] || [])])];
+    S.equipVer = EQUIPMENT_VERSION; setTimeout(() => S.uid && persistProfile(), 0);
+  }
 }
 render();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { });

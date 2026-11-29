@@ -452,7 +452,7 @@ export function buildItem(state, exId, nSets, now = Date.now(), withWarmups = fa
 export function swapOptions(state, exId, inSession = []) {
   const ex = EX[exId]; const taken = new Set(inSession);
   return EXERCISES
-    .filter(e => e.id !== exId && !taken.has(e.id) && e.primary.some(m => ex.primary.includes(m)) && isAvailable(e, state) && !e.tags.includes('mobility'))
+    .filter(e => e.id !== exId && !taken.has(e.id) && e.primary.some(m => ex.primary.includes(m)) && isAvailable(e, state) && !e.tags.includes('mobility') && e.tags.includes('jump') === ex.tags.includes('jump'))
     .sort((a, b) => (b.type === ex.type) - (a.type === ex.type))
     .slice(0, 3);
 }
