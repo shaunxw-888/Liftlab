@@ -22,20 +22,26 @@ function verifyQStash(sig, raw) {
 
 export default async (req) => {
   const raw = await req.text();
-  if (!verifyQStash(req.headers.get('upstash-signature'), raw)) return json(401, { error: 'Bad signature' });
-  let msg; try { msg = JSON.parse(raw); } catch { return json(400, { error: 'Bad JSON' }); }
   const store = getStore('liftlab-push');
+  const log = (status, extra = {}) => store.setJSON('lastfire', { at: Date.now(), status, ...extra }).catch(() => {});
+  if (!verifyQStash(req.headers.get('upstash-signature'), raw)) {
+    await log('bad signature', { hasSig: !!req.headers.get('upstash-signature'), keys: [env('QSTASH_CURRENT_SIGNING_KEY'), env('QSTASH_NEXT_SIGNING_KEY')].filter(Boolean).length });
+    return json(401, { error: 'Bad signature' });
+  }
+  let msg; try { msg = JSON.parse(raw); } catch { return json(400, { error: 'Bad JSON' }); }
   const job = await store.get(`job:${msg.uid}`, { type: 'json' });
-  if (!job || job.token !== msg.token) return json(200, { skipped: 'stale' });
+  if (!job || job.token !== msg.token) { await log('skipped: cancelled or replaced'); return json(200, { skipped: 'stale' }); }
   const sub = await store.get(`sub:${msg.uid}`, { type: 'json' });
-  if (!sub) return json(200, { skipped: 'no subscription' });
+  if (!sub) { await log('skipped: no subscription saved'); return json(200, { skipped: 'no subscription' }); }
   const keys = await vapidKeys(store);
   webpush.setVapidDetails(process.env.URL || 'mailto:liftlab@example.com', keys.publicKey, keys.privateKey);
   try {
-    await webpush.sendNotification(sub, JSON.stringify({ title: job.title, body: job.body, tag: job.tag }), { TTL: 120, urgency: 'high' });
+    const r = await webpush.sendNotification(sub, JSON.stringify({ title: job.title, body: job.body, tag: job.tag }), { TTL: 120, urgency: 'high' });
+    await log('sent to Apple', { code: r.statusCode });
   } catch (e) {
     if (e.statusCode === 404 || e.statusCode === 410) await store.delete(`sub:${msg.uid}`);
     console.error('push failed', e.statusCode, e.body);
+    await log('Apple rejected', { code: e.statusCode, body: String(e.body || e.message).slice(0, 200) });
   }
   await store.delete(`job:${msg.uid}`);
   return json(200, { sent: true });

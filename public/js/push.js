@@ -59,3 +59,8 @@ export function initPushLifecycle(getTimer) {
   document.addEventListener('visibilitychange', () => document.hidden ? onHide() : onShow());
   window.addEventListener('pagehide', onHide);
 }
+
+export async function pushStatus() {
+  const r = await call({ action: 'status' }, await freshToken());
+  return r.json();
+}

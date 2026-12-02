@@ -154,7 +154,7 @@ function setupScreen(first) {
       ${ai?.summary ? `<div class="badge mt">${ICON.spark} ${esc(ai.summary)}</div>` : ''}</section>
     ${!first ? `<section class="card"><h3>Timer notifications</h3><p class="sub">Get a notification when a rest, hold or stretch timer ends while you're in another app.</p>
       ${!P.pushSupported() || !P.isStandalone() ? '<p class="sub warnt">Open Liftlab from your home screen icon to turn this on (iOS 16.4 or later).</p>'
-        : P.pushEnabled() ? `<div class="row nopad mt8"><span class="ok">${ICON.check} On</span><div class="row tight"><button class="btn small" data-a="pushTest">Send test</button><button class="btn small ghost" data-a="pushOff">Turn off</button></div></div>`
+        : P.pushEnabled() ? `<div class="row nopad mt8"><span class="ok">${ICON.check} On</span><div class="row tight"><button class="btn small" data-a="pushTest">Send test</button><button class="btn small" data-a="pushStatus">Check</button><button class="btn small ghost" data-a="pushOff">Turn off</button></div></div>`
         : `<button class="btn primary wide" data-a="pushOn">Enable notifications</button>`}</section>` : ''}
     <section class="card"><h3>Exercise variety</h3><p class="sub">Main lifts rotate every 4 weeks so you can progress on them. Accessories rotate on this setting.</p>
       ${seg('variety', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']])}
@@ -168,7 +168,7 @@ function setupScreen(first) {
       ${bw ? `<p class="muted small">Last: ${bw.kg} kg on ${shortDate(bw.at)}</p>` : ''}</section>
       <section class="card"><h3>Excluded exercises</h3>${S.excluded.length ? S.excluded.map(id => `<div class="row"><span>${EX[id]?.name || id}</span><button class="btn small" data-a="unexclude" data-v="${id}">Restore</button></div>`).join('') : '<p class="muted small">None</p>'}</section>` : ''}
     <button class="btn primary big wide" data-a="saveSetup" ${S.busy ? 'disabled' : ''}>${S.busy === 'goals' ? '<span class="spinner sm"></span> Claude is updating your plan' : first ? 'Build my week' : 'Save'}</button>
-    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.5</p>' : ''}
+    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.5.1</p>' : ''}
     <div class="spacer"></div></div>`;
 }
 
@@ -477,6 +477,8 @@ function sheetHtml() {
   } else if (sh.type === 'adjust') {
     inner = `<h3>${sh.up ? 'Feeling strong' : 'Tough one'}</h3><p>${sh.up ? `That looked easy. Do the remaining sets at <b>${E.fmtKg(sh.weight)} kg</b>?` : `Drop the remaining sets to <b>${E.fmtKg(sh.weight)} kg</b> to stay in range?`}</p>
       <div class="row"><button class="btn primary big grow" data-a="applyAdjust">Yes</button><button class="btn big grow" data-a="closeSheet">Keep as is</button></div>`;
+  } else if (sh.type === 'info') {
+    inner = `<h3>${esc(sh.title)}</h3><p class="sub" style="line-height:1.6">${sh.body}</p>`;
   } else if (sh.type === 'recovery') {
     const ready = E.readiness(S);
     inner = `<h3>Recovery</h3><p class="sub">Estimated from your training and games. Tap a muscle if you're sore.</p>
@@ -790,6 +792,8 @@ const A = {
   dismissTrim: () => { S.active.trimmed = true; S.active.roughDismissed = true; persistActive(); render(); },
   finish: finishWorkout,
   pushOn: async () => { try { await P.enablePush(); toast(`${ICON.check} Notifications on`, 'ok'); } catch (e) { toast(esc(e.message)); } render(); },
+  pushStatus: async () => { try { const d = await P.pushStatus(); const lf = d.lastfire; const ago = lf ? Math.round((Date.now() - lf.at) / 1000) + 's ago' : 'never';
+    S.sheet = { type: 'info', title: 'Notification check', body: `Subscribed: ${d.subscribed ? 'yes' : 'NO'}<br>Pending: ${d.job ? 'yes' : 'no'}<br>Last delivery attempt: ${ago}${lf ? ` · ${esc(lf.status)}${lf.code ? ' (' + lf.code + ')' : ''}${lf.body ? '<br>' + esc(lf.body) : ''}` : ''}<br>Settings: token ${d.env.token ? '✓' : '✗'} · signing keys ${d.env.cur && d.env.next ? '✓' : '✗'} · ${esc(d.env.qurl)}` }; render(); } catch (e) { toast(esc(e.message)); } },
   pushOff: () => { P.disablePush(); toast('Notifications off'); render(); },
   pushTest: async () => { try { await P.testPush(); toast('Test sent. Switch to another app now, it arrives in about 8 seconds.'); } catch (e) { toast(esc(e.message)); } },
   holdStart: (d) => { const e = S.active.exercises[d.i]; const ex = EX[e.exId]; const set = e.sets[d.j]; holdBegin({ kind: 'set', i: Number(d.i), j: Number(d.j), name: ex.name, secs: Number(set.reps) || ex.reps[1], sides: ex.perSide ? 2 : 1 }); },

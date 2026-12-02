@@ -36,6 +36,9 @@ export default async (req) => {
     return json(200, { ok: true });
   }
 
+  if (body.action === 'status') {
+    return json(200, { subscribed: !!(await store.get(`sub:${uid}`)), job: await store.get(`job:${uid}`, { type: 'json' }), lastfire: await store.get('lastfire', { type: 'json' }), env: { url: !!process.env.URL, qurl: env('QSTASH_URL') || '(default)', token: !!env('QSTASH_TOKEN'), cur: !!env('QSTASH_CURRENT_SIGNING_KEY'), next: !!env('QSTASH_NEXT_SIGNING_KEY') } });
+  }
   if (body.action === 'cancel') { await cancelJob(store, uid); return json(200, { ok: true }); }
 
   if (body.action === 'schedule') {
