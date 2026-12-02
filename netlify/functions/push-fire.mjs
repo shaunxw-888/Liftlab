@@ -15,7 +15,7 @@ async function verifyQStash(sig, raw) {
 
 export default async (req) => {
   const raw = await req.text();
-  const store = getStore('liftlab-push');
+  const store = getStore({ name: 'liftlab-push', consistency: 'strong' });
   const log = (status, extra = {}) => store.setJSON('lastfire', { at: Date.now(), status, ...extra }).catch(() => {});
   const sigErr = await verifyQStash(req.headers.get('upstash-signature'), raw);
   if (sigErr) {

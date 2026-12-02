@@ -25,7 +25,7 @@ export default async (req) => {
   const user = await verifyUser(req).catch(() => null);
   if (!user) return json(401, { error: 'Not signed in' });
   const uid = user.localId;
-  const store = getStore('liftlab-push');
+  const store = getStore({ name: 'liftlab-push', consistency: 'strong' });
   let body; try { body = await req.json(); } catch { return json(400, { error: 'Bad JSON' }); }
 
   if (body.action === 'vapid') return json(200, { publicKey: (await vapidKeys(store)).publicKey });
