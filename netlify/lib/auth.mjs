@@ -15,4 +15,6 @@ export async function verifyUser(req) {
 }
 
 // Read an env var, tolerating quotes pasted from a .env snippet.
-export const env = (k) => (process.env[k] || '').trim().replace(/^["']|["']$/g, '');
+export const env = (k) => (process.env[k] || '').trim()
+  .replace(/^export\s+/, '').replace(/^[A-Z0-9_]+\s*=\s*/, '') // tolerate a whole `NAME=value` line pasted as the value
+  .trim().replace(/^["']|["']$/g, '');
