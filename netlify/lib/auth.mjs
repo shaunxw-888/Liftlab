@@ -13,3 +13,6 @@ export async function verifyUser(req) {
   if (!r.ok) return null;
   return (await r.json()).users?.[0] || null;
 }
+
+// Read an env var, tolerating quotes pasted from a .env snippet.
+export const env = (k) => (process.env[k] || '').trim().replace(/^["']|["']$/g, '');

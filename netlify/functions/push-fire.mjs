@@ -2,7 +2,7 @@
 import { getStore } from '@netlify/blobs';
 import webpush from 'web-push';
 import { createHmac, createHash } from 'node:crypto';
-import { json } from '../lib/auth.mjs';
+import { json, env } from '../lib/auth.mjs';
 import { vapidKeys } from './push.mjs';
 
 const b64u = (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -11,7 +11,7 @@ const norm = (s) => String(s || '').replace(/\+/g, '-').replace(/\//g, '_').repl
 // Verify the Upstash-Signature JWT (HS256) against the current or next signing key.
 function verifyQStash(sig, raw) {
   const parts = (sig || '').split('.'); if (parts.length !== 3) return false;
-  const keys = [process.env.QSTASH_CURRENT_SIGNING_KEY, process.env.QSTASH_NEXT_SIGNING_KEY].filter(Boolean);
+  const keys = [env('QSTASH_CURRENT_SIGNING_KEY'), env('QSTASH_NEXT_SIGNING_KEY')].filter(Boolean);
   const ok = keys.some(k => b64u(createHmac('sha256', k).update(`${parts[0]}.${parts[1]}`).digest()) === norm(parts[2]));
   if (!ok) return false;
   let claims; try { claims = JSON.parse(Buffer.from(parts[1], 'base64').toString()); } catch { return false; }
