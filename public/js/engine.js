@@ -308,14 +308,33 @@ export function warmups(ex, weight) {
 
 // ---------- generation ----------
 function rankFor(muscle, state, used, wantCompound, now) {
-  const recent = new Set();
-  for (const w of state.workouts || []) if (now - w.startedAt < 21 * DAY) w.exercises.forEach(e => recent.add(e.exId));
   const boosted = new Set([...(state.boosted || []), ...(state.settings?.ai?.prefer || [])]);
   const avoid = new Set(state.settings?.ai?.avoid || []);
   return EXERCISES
     .filter(e => e.primary.includes(muscle) && !e.tags.includes('addon') && isAvailable(e, state) && !used.has(e.id) && !avoid.has(e.id))
-    .map((e, i) => ({ e, s: (boosted.has(e.id) ? 6 : 0) + (recent.has(e.id) ? 2 : 0) + (wantCompound === (e.type === 'compound') ? 3 : 0) - i * 0.01 }))
-    .sort((a, b) => b.s - a.s).map(x => x.e);
+    .map((e, i) => ({ e, s: (boosted.has(e.id) ? 6 : 0) + (wantCompound === (e.type === 'compound') ? 3 : 0) - i * 0.01, boosted: boosted.has(e.id) }))
+    .sort((a, b) => b.s - a.s);
+}
+
+// Variety: main lifts rotate every 4-week block (so progression on them is trackable);
+// accessories rotate weekly (medium), per block (low) or every session (high).
+const WEEK = 7 * DAY;
+function rotationSeed(state, main, now) {
+  const wk = Math.floor(weekStart(now) / WEEK); const block = Math.floor(wk / 4);
+  const v = state.settings?.variety || 'medium';
+  if (main || v === 'low') return block;
+  if (v === 'high') return (state.workouts || []).length;
+  return wk;
+}
+function strHash(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); }
+function pickRotated(ranked, state, now, main, key, weekUsed) {
+  if (!ranked.length) return null;
+  if (ranked[0].boosted) return ranked[0].e;
+  const top = ranked[0].s;
+  let pool = ranked.filter(x => x.s > top - 1).map(x => x.e).slice(0, 3); // same tier (compound vs isolation)
+  const fresh = pool.filter(e => !weekUsed.has(e.id)); // avoid repeating an exercise within the week
+  if (fresh.length) pool = fresh;
+  return pool[(rotationSeed(state, main, now) + strHash(key)) % pool.length];
 }
 
 export function estimateMinutes(items) {
@@ -343,6 +362,7 @@ export function generateSession(state, tpl, opts = {}) {
   const doneKeys = new Set(weekDone.map(w => w.templateKey));
   const remaining = plan.filter(p => !doneKeys.has(p.key) || p.key === tpl.key);
   const inPlan = remaining.some(p => p.key === tpl.key);
+  const weekUsed = new Set(weekDone.flatMap(w => w.exercises.map(e => e.exId)));
   const leftFor = (m) => remaining.filter(p => SLOTS[p.type][p.variant].includes(m)).length;
   const ready = readiness(state, now);
   const lvl = (k) => addonLevel(state, k);
@@ -375,14 +395,12 @@ export function generateSession(state, tpl, opts = {}) {
     n = Math.max(3, Math.min(8, n));
     const big = ['chest', 'lats', 'upperBack', 'quads', 'hamstrings'].includes(m);
     const firstCompound = big || m === 'frontDelts' || m === 'glutes';
-    const ranked = rankFor(m, state, used, firstCompound, now);
-    if (!ranked.length) return;
-    const pickIdx = firstCompound && ranked.length > 1 ? tpl.variant % 2 : 0;
-    const first = ranked[pickIdx];
+    const first = pickRotated(rankFor(m, state, used, firstCompound, now), state, now, firstCompound, m + tpl.type, weekUsed);
+    if (!first) return;
     const parts = n >= 7 && big ? [Math.ceil(n / 2), Math.floor(n / 2)] : [Math.min(5, n)];
     items.push({ exId: first.id, sets: parts[0], priority: idx + 1 }); used.add(first.id);
     if (parts[1]) {
-      const second = rankFor(m, state, used, false, now)[0];
+      const second = pickRotated(rankFor(m, state, used, false, now), state, now, false, m + '2' + tpl.type, weekUsed);
       if (second) { items.push({ exId: second.id, sets: Math.max(3, Math.min(4, parts[1])), priority: idx + 1.5 }); used.add(second.id); }
     }
   });
@@ -445,7 +463,8 @@ export function buildItem(state, exId, nSets, now = Date.now(), withWarmups = fa
   const sets = [];
   if (withWarmups) sets.push(...warmups(ex, t.weight));
   for (let i = 0; i < nSets; i++) sets.push({ weight: t.weight, reps: t.reps, done: false });
-  return { exId, target: t, sets, adjusted: false, lowered: false, heavy };
+  const recent = exerciseHistory(state, exId, now).some(h => now - h.at < 10 * DAY);
+  return { exId, target: t, sets, adjusted: false, lowered: false, heavy, isNew: !recent && (state.workouts || []).length > 0 };
 }
 
 // ---------- swaps ----------

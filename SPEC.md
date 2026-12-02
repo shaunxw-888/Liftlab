@@ -44,3 +44,8 @@
 - Design system: Inter / Inter Tight bundled locally, type scale 34/26/22/17/15/13/11, 20 px edges, native slide transitions.
 - Home: Up next hero card, Later this week list, mobility card, compact recovery card (full map in a sheet), game card.
 - Mobility: separate routine by default (Settings: Separately / Before gym). ~12 min guided holds with timer, 4 areas furthest from target; target ~10 min static stretching per area per week (Sports Med 2025 meta-analysis), any number of sessions.
+
+## v2.5
+- Variety: main lifts rotate every 4-week block; accessories weekly (Medium), per block (Low) or per session (High). No repeats within a week. Boosted always kept. "New this week" tag.
+- Timer notifications: web push (iOS 16.4+ home-screen app). On hide with a rest/hold/stretch timer running, the app schedules a push via Upstash QStash (exact time); cancelled when the app returns. Netlify functions `push` (vapid/subscribe/schedule/cancel) and `push-fire` (QStash-signed). VAPID keys and subscriptions in Netlify Blobs.
+- Netlify env: QSTASH_TOKEN, QSTASH_CURRENT_SIGNING_KEY, QSTASH_NEXT_SIGNING_KEY, optional QSTASH_URL.

@@ -335,3 +335,5 @@ b.count { font-size: 15px; }
 .holdbox .ringtext b { font-size: 72px; }
 .mobrow .btn svg { width: 12px; height: 12px; stroke: none; }
 button.mobchk { padding: 0; }
+.tags { display: flex; gap: 6px; } .tag.new { color: #5AA2FF; background: rgba(47, 123, 255, .14); }
+.warnt { color: var(--amber); margin-top: 8px; } .ok { color: var(--green); font-weight: 600; } .ok svg { width: 16px; height: 16px; }

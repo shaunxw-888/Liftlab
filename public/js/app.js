@@ -5,6 +5,7 @@ import { muscleIcon, recoveryMap, heatColor } from './bodymap.js';
 import { lineChart } from './charts.js';
 import { askClaude, libraryText, MUSCLE_KEYS } from './claude.js';
 import * as M from './mobility.js';
+import * as P from './push.js';
 
 // ---------------- icons ----------------
 const ICON = {
@@ -124,7 +125,7 @@ function authScreen() {
 // ---------------- setup / settings ----------------
 function draft() {
   if (!S.setupDraft) S.setupDraft = {
-    settings: structuredClone(S.settings ? { mobilityMode: 'separate', ...S.settings, goals: E.goalsOf(S) } : { goals: { muscle: true }, days: 3, minutes: 60, gameDay: 4, comments: '', mobilityMode: 'separate' }),
+    settings: structuredClone(S.settings ? { mobilityMode: 'separate', variety: 'medium', ...S.settings, goals: E.goalsOf(S) } : { goals: { muscle: true }, days: 3, minutes: 60, gameDay: 4, comments: '', mobilityMode: 'separate', variety: 'medium' }),
     equipment: [...(S.equipment?.length ? S.equipment : DEFAULT_EQUIPMENT)]
   };
   return S.setupDraft;
@@ -151,6 +152,13 @@ function setupScreen(first) {
       <textarea id="commentsIn" placeholder="e.g. want to dunk by mid-year, lower back tight after long clinic days, prioritise arms">${esc(st.comments || '')}</textarea>
       <p class="muted small">Claude reads this and fine-tunes your programme.</p>
       ${ai?.summary ? `<div class="badge mt">${ICON.spark} ${esc(ai.summary)}</div>` : ''}</section>
+    ${!first ? `<section class="card"><h3>Timer notifications</h3><p class="sub">Get a notification when a rest, hold or stretch timer ends while you're in another app.</p>
+      ${!P.pushSupported() || !P.isStandalone() ? '<p class="sub warnt">Open Liftlab from your home screen icon to turn this on (iOS 16.4 or later).</p>'
+        : P.pushEnabled() ? `<div class="row nopad mt8"><span class="ok">${ICON.check} On</span><div class="row tight"><button class="btn small" data-a="pushTest">Send test</button><button class="btn small ghost" data-a="pushOff">Turn off</button></div></div>`
+        : `<button class="btn primary wide" data-a="pushOn">Enable notifications</button>`}</section>` : ''}
+    <section class="card"><h3>Exercise variety</h3><p class="sub">Main lifts rotate every 4 weeks so you can progress on them. Accessories rotate on this setting.</p>
+      ${seg('variety', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']])}
+      <p class="sub">${({ low: 'Accessories also every 4 weeks', medium: 'Accessories change weekly', high: 'Accessories change every session' })[st.variety || 'medium']}</p></section>
     <section class="card"><h3>Days per week</h3>${seg('days', [[2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']])}
       <h3>Session length</h3>${seg('minutes', [[30, '30'], [45, '45'], [60, '60'], [75, '75'], [90, '90']])}</section>
     <section class="card"><h3>Weekly game</h3><p class="muted small">Legs and jumps are kept away from the day before and after.</p>
@@ -160,7 +168,7 @@ function setupScreen(first) {
       ${bw ? `<p class="muted small">Last: ${bw.kg} kg on ${shortDate(bw.at)}</p>` : ''}</section>
       <section class="card"><h3>Excluded exercises</h3>${S.excluded.length ? S.excluded.map(id => `<div class="row"><span>${EX[id]?.name || id}</span><button class="btn small" data-a="unexclude" data-v="${id}">Restore</button></div>`).join('') : '<p class="muted small">None</p>'}</section>` : ''}
     <button class="btn primary big wide" data-a="saveSetup" ${S.busy ? 'disabled' : ''}>${S.busy === 'goals' ? '<span class="spinner sm"></span> Claude is updating your plan' : first ? 'Build my week' : 'Save'}</button>
-    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.4</p>' : ''}
+    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.5</p>' : ''}
     <div class="spacer"></div></div>`;
 }
 
@@ -242,7 +250,7 @@ function sessionScreen() {
     return `<div class="exrow-wrap" data-swipe="${i}"><div class="swipe-bg">Swap</div>
       <div class="exrow ${allDone ? 'complete' : ''}" data-a="openEx" data-v="${i}">
         <div class="thumb">${muscleIcon(ex.primary, ex.secondary, 46)}${allDone ? `<span class="tick">${ICON.check}</span>` : ''}</div>
-        <div class="exinfo">${e.superset ? '<span class="tag">Superset</span>' : ''}<b>${ex.name}</b>
+        <div class="exinfo">${e.superset || e.isNew ? `<span class="tags">${e.superset ? '<span class="tag">Superset</span>' : ''}${e.isNew ? '<span class="tag new">New this week</span>' : ''}</span>` : ''}<b>${ex.name}</b>
           <small>${work.length} × ${t.reps}${u} ${t.weight != null ? `@ ${E.fmtKg(t.weight)} ${wLabel(ex)}` : ex.loading === 'bodyweight' ? '· BW' : ''}${active ? ` · ${doneN}/${work.length}` : ''}</small></div>
         <button class="icon-btn plain" data-a="exMenu" data-v="${i}" aria-label="Options">${ICON.dots}</button>
       </div></div>`;
@@ -781,6 +789,9 @@ const A = {
   trimRest: () => { const a = S.active; a.exercises.forEach(e => { if (e.sets.every(s => !s.done)) { const k = e.sets.map(s => !s.warmup).lastIndexOf(true); if (e.sets.filter(s => !s.warmup).length > 2) e.sets.splice(k, 1); } }); a.trimmed = true; persistActive(); toast('Trimmed. Rough day noted.'); render(); },
   dismissTrim: () => { S.active.trimmed = true; S.active.roughDismissed = true; persistActive(); render(); },
   finish: finishWorkout,
+  pushOn: async () => { try { await P.enablePush(); toast(`${ICON.check} Notifications on`, 'ok'); } catch (e) { toast(esc(e.message)); } render(); },
+  pushOff: () => { P.disablePush(); toast('Notifications off'); render(); },
+  pushTest: async () => { try { await P.testPush(); toast('Test sent. Switch to another app now, it arrives in about 8 seconds.'); } catch (e) { toast(esc(e.message)); } },
   holdStart: (d) => { const e = S.active.exercises[d.i]; const ex = EX[e.exId]; const set = e.sets[d.j]; holdBegin({ kind: 'set', i: Number(d.i), j: Number(d.j), name: ex.name, secs: Number(set.reps) || ex.reps[1], sides: ex.perSide ? 2 : 1 }); },
   holdMob: (d) => { const ex = EX[d.v]; holdBegin({ kind: 'mob', id: d.v, name: ex.name, secs: ex.reps[1], sides: ex.perSide ? 2 : 1, preview: true }); },
   holdPause: () => { const h = S.hold; if (h.paused) { h.paused = false; h.end = Date.now() + h.remaining; } else { h.paused = true; h.remaining = Math.max(0, h.end - Date.now()); } render(); },
@@ -1027,5 +1038,18 @@ function applyProfile(p) {
   }
 }
 render();
+// Which timer should notify if the app goes to the background now.
+P.initPushLifecycle(() => {
+  const now = Date.now(); const c = [];
+  const a = S.active;
+  if (a?.rest && a.rest.end > now) {
+    const nx = a.exercises.find(x => x.sets.some(s => !s.done)); const nxEx = nx && EX[nx.exId];
+    const setNo = nx ? nx.sets.filter(s => !s.warmup && s.done).length + 1 : 0;
+    c.push({ at: a.rest.end, title: 'Rest over', body: nxEx ? `Next: ${nxEx.name}, set ${setNo}` : 'Time for your next set' });
+  }
+  const h = S.hold; if (h && !h.paused) c.push({ at: h.end, title: h.phase === 'hold' ? 'Hold complete' : 'Hold starting', body: h.name });
+  const m = S.mob; if (m && !m.paused && m.phase !== 'overview') { const st = m.steps[m.i]; c.push({ at: m.end, title: m.phase === 'hold' ? 'Stretch done' : 'Stretch starting', body: M.DRILL[st.drill].name + (st.side ? ` · ${st.side}` : '') }); }
+  return c.sort((x, y) => x.at - y.at)[0] || null;
+});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { });
 
