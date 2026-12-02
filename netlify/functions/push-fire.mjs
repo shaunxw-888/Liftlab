@@ -1,31 +1,26 @@
 // Called by Upstash QStash at the scheduled time; sends the web push if the job is still current.
 import { getStore } from '@netlify/blobs';
 import webpush from 'web-push';
-import { createHmac, createHash } from 'node:crypto';
+import { Receiver } from '@upstash/qstash';
 import { json, env } from '../lib/auth.mjs';
 import { vapidKeys } from './push.mjs';
 
-const b64u = (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const norm = (s) => String(s || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-// Verify the Upstash-Signature JWT (HS256) against the current or next signing key.
-function verifyQStash(sig, raw) {
-  const parts = (sig || '').split('.'); if (parts.length !== 3) return false;
-  const keys = [env('QSTASH_CURRENT_SIGNING_KEY'), env('QSTASH_NEXT_SIGNING_KEY')].filter(Boolean);
-  const ok = keys.some(k => b64u(createHmac('sha256', k).update(`${parts[0]}.${parts[1]}`).digest()) === norm(parts[2]));
-  if (!ok) return false;
-  let claims; try { claims = JSON.parse(Buffer.from(parts[1], 'base64').toString()); } catch { return false; }
-  const now = Date.now() / 1000;
-  if (claims.iss !== 'Upstash' || (claims.exp && now > claims.exp + 60) || (claims.nbf && now < claims.nbf - 60)) return false;
-  return norm(claims.body) === b64u(createHash('sha256').update(raw).digest());
+// Verify the Upstash-Signature with Upstash's own receiver (current key, then next key).
+async function verifyQStash(sig, raw) {
+  if (!sig) return 'missing Upstash-Signature header';
+  const receiver = new Receiver({ currentSigningKey: env('QSTASH_CURRENT_SIGNING_KEY'), nextSigningKey: env('QSTASH_NEXT_SIGNING_KEY') });
+  try { await receiver.verify({ signature: sig, body: raw, clockTolerance: 60 }); return null; }
+  catch (e) { return String(e.message || e).slice(0, 160); }
 }
 
 export default async (req) => {
   const raw = await req.text();
   const store = getStore('liftlab-push');
   const log = (status, extra = {}) => store.setJSON('lastfire', { at: Date.now(), status, ...extra }).catch(() => {});
-  if (!verifyQStash(req.headers.get('upstash-signature'), raw)) {
-    await log('bad signature', { hasSig: !!req.headers.get('upstash-signature'), keys: [env('QSTASH_CURRENT_SIGNING_KEY'), env('QSTASH_NEXT_SIGNING_KEY')].filter(Boolean).length });
+  const sigErr = await verifyQStash(req.headers.get('upstash-signature'), raw);
+  if (sigErr) {
+    const k = env('QSTASH_CURRENT_SIGNING_KEY');
+    await log('bad signature', { body: `${sigErr} | key starts ${k.slice(0, 4)}…, length ${k.length}` });
     return json(401, { error: 'Bad signature' });
   }
   let msg; try { msg = JSON.parse(raw); } catch { return json(400, { error: 'Bad JSON' }); }
