@@ -2,13 +2,18 @@
 // with a timer running, and cancel when it comes back.
 import { auth } from './store.js';
 
-let idToken = null, tokenAt = 0;
+// Firebase ID tokens last 1 hour. Always ask Firebase (it refreshes when needed), forcing a refresh
+// when under 10 min remain, and keep a copy for the synchronous "app hidden" request.
+let idToken = null, tokenExp = 0;
 async function freshToken() {
-  const u = auth.currentUser; if (!u) return null;
-  if (!idToken || Date.now() - tokenAt > 30 * 60e3) { idToken = await u.getIdToken(); tokenAt = Date.now(); }
+  const u = auth.currentUser; if (!u) throw new Error('Not signed in. Reopen Liftlab and sign in again.');
+  const force = !idToken || tokenExp - Date.now() < 10 * 60e3;
+  const r = await u.getIdTokenResult(force);
+  idToken = r.token; tokenExp = new Date(r.expirationTime).getTime();
   return idToken;
 }
-setInterval(() => { freshToken().catch(() => {}); }, 10 * 60e3);
+setInterval(() => { freshToken().catch(() => {}); }, 5 * 60e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) freshToken().catch(() => {}); });
 
 const call = (body, token, keepalive = false) => fetch('/.netlify/functions/push', {
   method: 'POST', keepalive, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body)
@@ -48,7 +53,7 @@ let scheduled = false;
 export function initPushLifecycle(getTimer) {
   freshToken().catch(() => {});
   const onHide = () => {
-    if (!pushEnabled() || !idToken) return;
+    if (!pushEnabled() || !idToken || tokenExp - Date.now() < 60e3) return;
     const t = getTimer(); if (!t || t.at - Date.now() < 3000) return;
     scheduled = true; call({ action: 'schedule', ...t, tag: 'timer' }, idToken, true).catch(() => {});
   };

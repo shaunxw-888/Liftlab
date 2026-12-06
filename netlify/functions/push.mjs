@@ -23,7 +23,7 @@ async function cancelJob(store, uid) {
 export default async (req) => {
   if (req.method !== 'POST') return json(405, { error: 'POST only' });
   const user = await verifyUser(req).catch(() => null);
-  if (!user) return json(401, { error: 'Not signed in' });
+  if (!user) return json(401, { error: 'Sign-in expired. Close and reopen Liftlab, then try again.' });
   const uid = user.localId;
   const store = getStore({ name: 'liftlab-push', consistency: 'strong' });
   let body; try { body = await req.json(); } catch { return json(400, { error: 'Bad JSON' }); }
