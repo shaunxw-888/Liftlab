@@ -168,7 +168,7 @@ function setupScreen(first) {
       ${bw ? `<p class="muted small">Last: ${bw.kg} kg on ${shortDate(bw.at)}</p>` : ''}</section>
       <section class="card"><h3>Excluded exercises</h3>${S.excluded.length ? S.excluded.map(id => `<div class="row"><span>${EX[id]?.name || id}</span><button class="btn small" data-a="unexclude" data-v="${id}">Restore</button></div>`).join('') : '<p class="muted small">None</p>'}</section>` : ''}
     <button class="btn primary big wide" data-a="saveSetup" ${S.busy ? 'disabled' : ''}>${S.busy === 'goals' ? '<span class="spinner sm"></span> Claude is updating your plan' : first ? 'Build my week' : 'Save'}</button>
-    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.5.5</p>' : ''}
+    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.5.6</p>' : ''}
     <div class="spacer"></div></div>`;
 }
 
@@ -295,7 +295,8 @@ function exerciseScreen() {
       ${plates}
     </div></div>${s.pr ? `<div class="prlabel">${ICON.trophy} ${s.pr}</div>` : ''}`;
   }).join('');
-  const next = a.exercises.findIndex((x, k) => k > i && x.sets.some(s => !s.done));
+  const next = preview ? a.exercises.findIndex((x, k) => k > i && x.sets.some(s => !s.done)) : nextAfter(a, i);
+  const canBusy = !preview && i < a.exercises.length - 1 && !e.sets.some(x => x.done && !x.warmup);
   const rest = a.rest;
   return `<div class="screen ex">
     <header class="top"><button class="icon-btn" data-a="openSession" aria-label="Back to session">${ICON.back}</button>
@@ -312,7 +313,7 @@ function exerciseScreen() {
     ${(() => { const h = E.exerciseHistory(S, e.exId).slice(0, 3); return h.length ? `<section class="card"><h3>Last sessions</h3>${h.map(x => `<div class="row"><small class="muted">${shortDate(x.at)}</small><span>${x.sets.map(z => `${z.reps}${u}×${z.weight ?? 'BW'}`).join(', ')}</span></div>`).join('')}</section>` : ''; })()}
     <section class="card"><h3>Notes</h3><textarea id="noteIn" data-ex="${e.exId}" placeholder="Seat height, grip, cues… carries over to next time">${esc(S.notes[e.exId] || '')}</textarea></section>
     ${preview ? `<button class="btn primary big wide" data-a="startFrom" data-v="${i}">Start workout</button>${next >= 0 ? `<button class="btn wide" data-a="openEx" data-v="${next}">Next: ${EX[a.exercises[next].exId].name} ${ICON.chev}</button>` : ''}`
-      : next >= 0 ? `<button class="btn wide" data-a="openEx" data-v="${next}">Next: ${EX[a.exercises[next].exId].name} ${ICON.chev}</button>` : `<button class="btn primary wide" data-a="openSession">Back to session</button>`}
+      : `${canBusy ? `<button class="btn wide" data-a="busyLater" data-v="${i}">Busy, do later</button>` : ''}${next >= 0 ? `<button class="btn wide" data-a="openEx" data-v="${next}">Next: ${EX[a.exercises[next].exId].name} ${ICON.chev}</button>` : `<button class="btn primary wide" data-a="openSession">Back to session</button>`}`}
     <div class="spacer"></div>
     ${rest && !preview ? `<div class="restbar"><span class="cap accent">Rest</span><button data-a="restAdd" data-v="-15">−15s</button><span class="mono big" id="rest-time">${fmtDur(rest.end - Date.now())}</span><button data-a="restAdd" data-v="15">+15s</button><button class="icon-btn" data-a="restStop">${ICON.stop}</button><div class="restprog" id="rest-prog"></div></div>` : ''}
   </div>`;
@@ -582,12 +583,18 @@ function toggleSet(i, j) {
   if (finishedExercise && !e.rir) { S.sheet = { type: 'rir', i, j }; return render(); }
   advanceAfterSet(i);
 }
+// Next unfinished exercise below i, wrapping round to anything skipped earlier.
+function nextAfter(a, i) {
+  const undone = (x) => x.sets.some(s => !s.done);
+  const n = a.exercises.findIndex((x, k) => k > i && undone(x));
+  return n >= 0 ? n : a.exercises.findIndex((x, k) => k !== i && undone(x));
+}
 function advanceAfterSet(i) {
   const a = S.active; const e = a.exercises[i];
   const partner = e.superset === 'a' ? i + 1 : e.superset === 'b' ? i - 1 : -1;
   if (partner >= 0 && a.exercises[partner]?.sets.some(x => !x.done)) { S.view = { name: 'exercise', i: partner }; return render(); }
   if (!e.sets.some(x => !x.done)) {
-    const next = a.exercises.findIndex(x => x.sets.some(s => !s.done));
+    const next = nextAfter(a, i);
     if (next >= 0) { S.view = { name: 'exercise', i: next }; toast(`Next: ${EX[a.exercises[next].exId].name}`); }
     else { S.view = { name: 'session' }; toast('All sets done. Tap Finish when ready.'); }
   }
@@ -764,6 +771,12 @@ const A = {
   restStop: () => { S.active.rest = null; persistActive(); render(); },
   restCycle: (d) => { const e = currentSession().exercises[d.v]; const ex = EX[e.exId]; const opts = [60, 90, 120, 150, 180, 240]; const cur = e.rest ?? ex.rest; e.rest = opts[(opts.indexOf(cur) + 1) % opts.length] || 90; persistActive(); render(); },
   exMenu: (d, ev) => { ev.stopPropagation(); S.sheet = { type: 'menu', i: Number(d.v) }; render(); },
+  busyLater: (d) => { const a = S.active; const i = Number(d.v); if (!a || i >= a.exercises.length - 1) return;
+    const x = a.exercises;
+    // Break any superset touching the two exercises being swapped.
+    [i - 1, i, i + 1, i + 2].forEach(k => { if (x[k]?.superset) x[k].superset = null; });
+    [x[i], x[i + 1]] = [x[i + 1], x[i]];
+    persistActive(); S.view = { name: 'exercise', i }; toast(`${EX[x[i + 1].exId].name} moved down one`); render(); },
   move: (d) => { const s = currentSession(); const i = S.sheet.i, k = i + Number(d.v); if (k < 0 || k >= s.exercises.length) return; [s.exercises[i], s.exercises[k]] = [s.exercises[k], s.exercises[i]]; S.sheet.i = k; persistActive(); render(); },
   supersetNext: () => { const s = currentSession(); const i = S.sheet.i; const e = s.exercises[i];
     if (e.superset) { const p = e.superset === 'a' ? s.exercises[i + 1] : s.exercises[i - 1]; e.superset = null; if (p) p.superset = null; }
@@ -1047,7 +1060,9 @@ P.initPushLifecycle(() => {
   const now = Date.now(); const c = [];
   const a = S.active;
   if (a?.rest && a.rest.end > now) {
-    const nx = a.exercises.find(x => x.sets.some(s => !s.done)); const nxEx = nx && EX[nx.exId];
+    const cur = S.view?.name === 'exercise' ? S.view.i : -1;
+    const ni = cur >= 0 && a.exercises[cur]?.sets.some(s => !s.done) ? cur : nextAfter(a, cur);
+    const nx = a.exercises[ni]; const nxEx = nx && EX[nx.exId];
     const setNo = nx ? nx.sets.filter(s => !s.warmup && s.done).length + 1 : 0;
     c.push({ at: a.rest.end, title: 'Rest over', body: nxEx ? `Next: ${nxEx.name}, set ${setNo}` : 'Time for your next set' });
   }
