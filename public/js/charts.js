@@ -9,7 +9,7 @@ export function lineChart(points, { height = 180, unit = 'kg', prs = [] } = {}) 
   const Y = (y) => H - P.b - (y - y0) / (y1 - y0) * (H - P.t - P.b);
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${X(p.x).toFixed(1)} ${Y(p.y).toFixed(1)}`).join(' ');
   const area = `${d} L${X(points.at(-1).x).toFixed(1)} ${H - P.b} L${X(points[0].x).toFixed(1)} ${H - P.b} Z`;
-  const fmt = (v) => (Math.round(v * 10) / 10).toString();
+  const fmt = (v) => (y1 - y0 > 6 ? Math.round(v) : Math.round(v * 10) / 10).toString();
   const date = (t) => new Date(t).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
   const prSet = new Set(prs);
   const grid = [0, 0.5, 1].map(f => { const v = y0 + (y1 - y0) * f; return `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${P.l - 6}" y="${Y(v) + 3}" text-anchor="end" class="axis">${fmt(v)}</text>`; }).join('');

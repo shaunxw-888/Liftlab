@@ -1,4 +1,4 @@
-import { EX, EXERCISES, MUSCLES, EQUIPMENT, DEFAULT_EQUIPMENT, EQUIPMENT_VERSION, NEW_EQUIPMENT } from './exercises.js';
+import { EX, EXERCISES, MUSCLES, SEEDS, EQUIPMENT, DEFAULT_EQUIPMENT, EQUIPMENT_VERSION, NEW_EQUIPMENT } from './exercises.js';
 import * as E from './engine.js';
 import * as DB from './store.js';
 import { muscleIcon, recoveryMap, heatColor } from './bodymap.js';
@@ -168,7 +168,7 @@ function setupScreen(first) {
       ${bw ? `<p class="muted small">Last: ${bw.kg} kg on ${shortDate(bw.at)}</p>` : ''}</section>
       <section class="card"><h3>Excluded exercises</h3>${S.excluded.length ? S.excluded.map(id => `<div class="row"><span>${EX[id]?.name || id}</span><button class="btn small" data-a="unexclude" data-v="${id}">Restore</button></div>`).join('') : '<p class="muted small">None</p>'}</section>` : ''}
     <button class="btn primary big wide" data-a="saveSetup" ${S.busy ? 'disabled' : ''}>${S.busy === 'goals' ? '<span class="spinner sm"></span> Claude is updating your plan' : first ? 'Build my week' : 'Save'}</button>
-    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.5.6</p>' : ''}
+    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.6</p>' : ''}
     <div class="spacer"></div></div>`;
 }
 
@@ -395,50 +395,99 @@ function summaryScreen() {
 
 // ---------------- progress ----------------
 function progressScreen() {
-  const now = Date.now();
+  const now = Date.now(); const DAYMS = 864e5, WK = 7 * DAYMS;
   const ws = E.weekStart(now);
-  const thisWeek = E.weekWorkouts(S, now);
   const plan = E.planWeek(S.settings);
-  const spm = E.setsPerMuscle(thisWeek);
-  // previous 4 weeks
-  const prev = [1, 2, 3, 4].map(k => S.workouts.filter(w => w.startedAt >= ws - k * 7 * 864e5 && w.startedAt < ws - (k - 1) * 7 * 864e5));
-  const agg = (list) => list.reduce((a, w) => { const s = E.workoutStats(w); a.vol += s.vol; a.sets += s.sets; a.dur += s.dur; return a; }, { vol: 0, sets: 0, dur: 0 });
-  const cur = agg(thisWeek); const avg = prev.map(agg).reduce((a, b) => ({ vol: a.vol + b.vol / 4, sets: a.sets + b.sets / 4, dur: a.dur + b.dur / 4 }), { vol: 0, sets: 0, dur: 0 });
-  const delta = (c, p) => !p ? '' : `<small class="${c >= p ? 'up' : 'down'}">${c >= p ? '▲' : '▼'} ${Math.abs(Math.round((c - p) / p * 100))}% vs 4-wk avg</small>`;
-  // streak
-  let streak = 0; for (let k = 1; k < 200; k++) { const n = S.workouts.filter(w => w.startedAt >= ws - k * 7 * 864e5 && w.startedAt < ws - (k - 1) * 7 * 864e5).length; if (n >= plan.length) streak++; else break; }
-  if (thisWeek.length >= plan.length) streak++;
-  // PRs this week
-  const prs = []; thisWeek.forEach(w => w.exercises.forEach(e => e.sets.forEach(s => { if (s.pr) prs.push({ exId: e.exId, s }); })));
-  const rings = Object.keys(MUSCLES).map(m => ({ m, b: E.band(m, S), v: spm[m] })).filter(x => x.b);
+  const done = [...S.workouts].sort((a, b) => a.startedAt - b.startedAt);
+  // The workout in progress counts towards this week's numbers.
+  const live = S.active && S.active.exercises?.some(e => e.sets.some(x => x.done && !x.warmup)) ? [{ ...S.active, startedAt: S.active.startedAt || now }] : [];
+  const all = [...done, ...live];
+  const thisWeek = all.filter(w => w.startedAt >= ws);
+  const g = E.goalsOf(S);
+  if (!all.length) return `<div class="screen"><header class="top"><h1>Progress</h1></header><section class="card"><p class="muted">Log your first workout and your progress shows up here.</p></section><div class="spacer"></div></div>`;
+
+  // ---- since you started ----
+  const first = all[0].startedAt; const firstWk = E.weekStart(first);
+  const weeks = Math.max(1, Math.round((ws - firstWk) / WK) + 1);
+  const fullWeeks = Math.max(1, Math.round((ws - firstWk) / WK)); // completed weeks only
+  const pastSessions = done.filter(w => w.startedAt < ws).length;
+  const perWk = ws > firstWk ? pastSessions / fullWeeks : thisWeek.length;
+  const startDate = new Date(first).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
+
+  // ---- lifts: first session vs now ----
+  const topSet = (sets) => sets.reduce((b, x) => (x.weight || 0) > (b.weight || 0) || ((x.weight || 0) === (b.weight || 0) && x.reps > b.reps) ? x : b, sets[0]);
+  const exIds = [...new Set(done.flatMap(w => w.exercises.filter(e => e.sets.some(x => x.done && !x.warmup)).map(e => e.exId)))].filter(id => EX[id] && !EX[id].tags.includes('mobility'));
+  const lifts = exIds.map(id => {
+    const ex = EX[id]; const h = E.exerciseHistory(S, id).slice().reverse(); // oldest first
+    const bw = ex.loading === 'bodyweight' || ex.unit === 's' || ex.unit === 'm';
+    const score = (x) => bw ? Math.max(...x.sets.map(z => z.reps)) : Math.max(...x.sets.map(z => E.e1rm(z.weight, z.reps) || 0));
+    const firstH = h[0], lastH = h.at(-1);
+    // "Now" = best of the last two sessions, so one rough day doesn't read as a drop.
+    const recent = h.slice(-2); const nowScore = Math.max(...recent.map(score)); const startScore = score(firstH);
+    const pct = startScore ? (nowScore - startScore) / startScore * 100 : 0;
+    const seed = SEEDS[id]; const gravl = !bw && seed && h.length > 1 && nowScore > (seed.e1rm || E.e1rm(seed.weight, seed.reps));
+    let status = 'new';
+    if (h.length >= 2) status = pct >= 2 ? 'up' : pct <= -3 ? 'down' : 'hold';
+    const fmtSet = (x) => { const t = topSet(x.sets); return bw ? `${t.reps}${unitOf(ex) || ''}` : `${E.fmtKg(t.weight || 0)}×${t.reps}`; };
+    const spark = h.map(x => bw ? Math.max(...x.sets.map(z => z.reps)) : topSet(x.sets).weight || 0);
+    return { id, ex, n: h.length, pct, status, gravl, from: fmtSet(firstH), to: fmtSet(lastH), spark, last: lastH.at };
+  }).sort((a, b) => b.n - a.n || b.last - a.last);
+  const tracked = lifts.filter(l => l.n >= 2);
+  const cnt = (k) => tracked.filter(l => l.status === k).length;
+  const holdLabel = g.cut ? 'Holding (good on a cut)' : 'Holding';
+  const STATUS = { up: ['Progressing', 'up'], hold: [holdLabel, 'hold'], down: ['Down', 'down'], new: ['1 session', 'new'] };
+  const sparkSvg = (v) => { if (v.length < 2) return '<svg class="spark"></svg>'; const lo = Math.min(...v), hi = Math.max(...v), r = hi - lo || 1;
+    const pts = v.map((y, i) => `${(i / (v.length - 1) * 60).toFixed(1)},${(20 - (y - lo) / r * 16 - 2).toFixed(1)}`).join(' ');
+    return `<svg class="spark" viewBox="0 0 60 20"><polyline points="${pts}"/></svg>`; };
+  const liftRow = (l) => { const [lab, cls] = STATUS[l.status]; return `<button class="row link lift" data-a="exDetail" data-v="${l.id}">
+    <div class="grow"><b>${l.ex.name}${l.gravl ? ` <span class="pill ok" title="Beat your Gravl best">${ICON.check} Gravl</span>` : ''}</b>
+    <small class="muted">${l.n > 1 ? `${l.from} → ${l.to} · ${l.n} sessions` : l.to}</small></div>
+    ${sparkSvg(l.spark)}<div class="lstat"><b class="st-${cls}">${l.n > 1 ? `${l.pct >= 0 ? '+' : ''}${Math.round(l.pct)}%` : ''}</b><small class="st-${cls}">${lab}</small></div></button>`; };
+  const showAll = S.view.allLifts;
+
+  // ---- weekly sets chart ----
+  const nW = Math.min(weeks, 16);
+  const wk = Array.from({ length: nW }, (_, k) => { const s0 = ws - (nW - 1 - k) * WK; const list = all.filter(w => w.startedAt >= s0 && w.startedAt < s0 + WK);
+    return { s0, sets: list.reduce((a, w) => a + E.workoutStats(w).sets, 0), n: list.length }; });
+  const maxSets = Math.max(10, ...wk.map(x => x.sets));
+  const bw = 300 / nW;
+  const bars = wk.map((x, k) => { const h = x.sets / maxSets * 90; const cur = k === nW - 1;
+    return `<rect x="${(k * bw + bw * 0.18).toFixed(1)}" y="${(100 - h).toFixed(1)}" width="${(bw * 0.64).toFixed(1)}" height="${Math.max(h, 1).toFixed(1)}" rx="3" class="${cur ? 'bar cur' : 'bar'}"/>${x.sets ? `<text x="${(k * bw + bw / 2).toFixed(1)}" y="${(96 - h).toFixed(1)}" text-anchor="middle" class="axis">${x.sets}</text>` : ''}`; }).join('');
+  const lbl = (t) => new Date(t).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
+  const wkChart = `<svg class="chart bars" viewBox="0 0 300 118">${bars}<text x="2" y="114" class="axis">${lbl(wk[0].s0)}</text><text x="298" y="114" text-anchor="end" class="axis">This week</text></svg>`;
+
+  // ---- muscle rings: average per week over the last 4 weeks (including this one) ----
+  const span = Math.min(4, weeks); const from = ws - (span - 1) * WK;
+  const spm = E.setsPerMuscle(all.filter(w => w.startedAt >= from));
+  const rings = Object.keys(MUSCLES).map(m => ({ m, b: E.band(m, S), v: spm[m] / span })).filter(x => x.b);
   const ring = ({ m, b, v }) => { const pct = Math.min(1, v / b.hi); const col = v < b.lo ? 'var(--muted2)' : v > b.hi ? '#f5a524' : '#22c55e'; const C = 2 * Math.PI * 22;
-    return `<div class="ring"><svg viewBox="0 0 54 54"><circle cx="27" cy="27" r="22" class="rbg"/>${pct > 0 ? `<circle cx="27" cy="27" r="22" stroke="${col}" stroke-dasharray="${C * pct} ${C}" transform="rotate(-90 27 27)" class="rfg"/>` : ''}</svg><b>${Math.round(v * 2) / 2}</b><small>${MUSCLES[m]}</small><em>${b.lo}–${b.hi}</em></div>`; };
-  // exercises with history
-  const exIds = [...new Set(S.workouts.flatMap(w => w.exercises.filter(e => e.sets.some(s => s.done && !s.warmup)).map(e => e.exId)))];
-  const plateaus = exIds.filter(id => { const h = E.exerciseHistory(S, id); if (h.length < 3 || now - h[0].at > 21 * 864e5) return false; const best = (x) => Math.max(...x.sets.map(s => E.e1rm(s.weight, s.reps))); const recent = h.filter(x => now - x.at < 21 * 864e5); const before = h.filter(x => now - x.at >= 21 * 864e5); return before.length && recent.length >= 2 && Math.max(...recent.map(best)) <= Math.max(...before.map(best)); });
+    return `<div class="ring"><svg viewBox="0 0 54 54"><circle cx="27" cy="27" r="22" class="rbg"/>${pct > 0 ? `<circle cx="27" cy="27" r="22" stroke="${col}" stroke-dasharray="${C * pct} ${C}" transform="rotate(-90 27 27)" class="rfg"/>` : ''}</svg><b>${Math.round(v)}</b><small>${MUSCLES[m]}</small><em>${b.lo}–${b.hi}</em></div>`; };
+
+  // PRs since start
+  let prCount = 0; done.forEach(w => w.exercises.forEach(e => e.sets.forEach(x => { if (x.pr) prCount++; })));
   // calendar
-  const d = new Date(); const y = d.getFullYear(), mo = d.getMonth(); const first = new Date(y, mo, 1); const days = new Date(y, mo + 1, 0).getDate(); const off = (first.getDay() + 6) % 7;
+  const d = new Date(); const y = d.getFullYear(), mo = d.getMonth(); const firstD = new Date(y, mo, 1); const days = new Date(y, mo + 1, 0).getDate(); const off = (firstD.getDay() + 6) % 7;
   const wDays = new Map(); S.workouts.forEach(w => { const t = new Date(w.startedAt); if (t.getFullYear() === y && t.getMonth() === mo) wDays.set(t.getDate(), w.id); });
   const cal = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<span class="ch">${x}</span>`).join('') + Array.from({ length: off }, () => '<span></span>').join('') + Array.from({ length: days }, (_, k) => { const n = k + 1; const id = wDays.get(n); return id ? `<button class="cd on" data-a="viewWorkout" data-v="${id}" data-from="progress">${n}</button>` : `<span class="cd ${n === d.getDate() ? 'today' : ''}">${n}</span>`; }).join('');
+
   return `<div class="screen">
     <header class="top"><h1>Progress</h1></header>
-    <div class="stats3 boxed"><div><b>${thisWeek.length}/${plan.length}</b><small>this week</small></div><div><b>${streak}</b><small>week streak</small></div><div><b>${prs.length}</b><small>PRs this week</small></div></div>
-    ${reviewCard(thisWeek)}
-    <section class="card"><h3>Sets per muscle this week</h3><p class="muted small">Grey = below target, green = in range, amber = above. Half sets count for secondary muscles.</p><div class="rings">${rings.map(ring).join('')}</div></section>
-    ${prs.length ? `<section class="card"><h3>${ICON.trophy} Personal records this week</h3>${prs.map(p => `<button class="row link" data-a="exDetail" data-v="${p.exId}"><span>${EX[p.exId].name}</span><small class="accent">${p.s.pr} · ${p.s.reps} × ${p.s.weight ?? 'BW'}</small></button>`).join('')}</section>` : ''}
-    ${plateaus.length ? `<section class="card note"><h3>Plateau check</h3><p class="small muted">No e1RM gain in about 3 weeks. Consider a swap or a lighter week.</p>${plateaus.map(id => `<button class="row link" data-a="exDetail" data-v="${id}"><span>${EX[id].name}</span>${ICON.chev}</button>`).join('')}</section>` : ''}
-    <div class="grid3"><section class="card stat"><small>Volume</small><b class="c-blue">${Math.round(cur.vol).toLocaleString()} kg</b>${delta(cur.vol, avg.vol)}</section>
-      <section class="card stat"><small>Sets</small><b class="c-orange">${cur.sets}</b>${delta(cur.sets, avg.sets)}</section>
-      <section class="card stat"><small>Time</small><b class="c-green">${fmtMin(cur.dur)}</b>${delta(cur.dur, avg.dur)}</section></div>
+    <section class="card"><h3>Since ${startDate}</h3>
+      <div class="stats3"><div><b>${done.length}</b><small>sessions</small></div><div><b>${(Math.round(perWk * 10) / 10)}<span class="muted small">/${plan.length}</span></b><small>per week</small></div><div><b>${prCount}</b><small>PRs</small></div></div>
+      ${tracked.length ? `<p class="small sumline"><span class="st-up">${cnt('up')} progressing</span> · <span class="st-hold">${cnt('hold')} holding</span> · <span class="st-down">${cnt('down')} down</span></p>` : ''}</section>
+    <section class="card"><h3>Lifts: first session vs now</h3><p class="muted small">Top set logged. % is estimated strength (e1RM), using your best of the last two sessions. Tap for the full graph.</p>
+      ${lifts.length ? (showAll ? lifts : lifts.slice(0, 8)).map(liftRow).join('') : '<p class="muted small">Finish a workout to start tracking.</p>'}
+      ${lifts.length > 8 ? `<button class="btn small ghost wide" data-a="toggleAllLifts">${showAll ? 'Show fewer' : `Show all ${lifts.length}`}</button>` : ''}</section>
+    <section class="card"><h3>Working sets per week</h3>${wkChart}</section>
+    <section class="card"><h3>Sets per muscle</h3><p class="muted small">Average per week over the last ${span === 1 ? 'week' : `${span} weeks`}, including today. Grey = below target, green = in range, amber = above.</p><div class="rings">${rings.map(ring).join('')}</div></section>
     ${E.goalsOf(S).mobility ? (() => { const w = M.weeklySecs(S); return `<section class="card"><h3>Mobility this week</h3><p class="sub">Target about 10 min per area. Gains level off beyond that.</p><div class="mobbars">${M.areasFor(S).map(a => `<div><span>${M.AREAS[a]}</span><i><em style="width:${Math.min(100, w[a] / M.WEEKLY_TARGET_SECS * 100)}%"></em></i><small>${Math.floor(w[a] / 60)}/10</small></div>`).join('')}</div></section>`; })() : ''}
-    <section class="card"><h3>Exercise progress</h3>${exIds.length ? exIds.map(id => { const b = E.bestFor(S, id); return `<button class="row link" data-a="exDetail" data-v="${id}"><div class="thumb sm">${muscleIcon(EX[id].primary, EX[id].secondary, 44)}</div><span class="grow">${EX[id].name}</span><small class="muted">${b.e1rm ? `e1RM ${E.fmtKg(Math.round(b.e1rm * 10) / 10)}` : `best ${b.reps}`}</small>${ICON.chev}</button>`; }).join('') : '<p class="muted small">Log a workout to see graphs here.</p>'}</section>
     <section class="card"><h3>${d.toLocaleDateString('en-AU', { month: 'long' })}</h3><p class="muted small">${wDays.size} workouts this month</p><div class="cal">${cal}</div></section>
     <section class="card"><h3>Latest workouts</h3>${S.workouts.slice(0, 6).map(w => { const st = E.workoutStats(w); return `<button class="row link" data-a="viewWorkout" data-v="${w.id}" data-from="progress"><div class="grow"><b>${esc(w.name)}</b><small class="muted">${shortDate(w.startedAt)} · ${fmtDur(st.dur)}</small></div>${st.prs ? `<span class="pill gold">${ICON.trophy} ${st.prs}</span>` : ''}</button>`; }).join('') || '<p class="muted small">Nothing yet.</p>'}</section>
     <div class="spacer"></div></div>`;
 }
 
 function exDetailScreen() {
-  const id = S.view.id; const ex = EX[id]; const metric = S.view.metric || (ex.loading === 'bodyweight' ? 'reps' : 'e1rm'); const range = S.view.range || 'all';
+  const id = S.view.id; const ex = EX[id]; const metric = S.view.metric || (ex.loading === 'bodyweight' ? 'reps' : 'weight'); const range = S.view.range || 'all';
   const cut = { '1m': 30, '3m': 91, '6m': 182, all: 1e5 }[range] * 864e5;
   const hist = E.exerciseHistory(S, id).filter(h => Date.now() - h.at < cut).reverse();
   const val = (h) => metric === 'e1rm' ? Math.max(...h.sets.map(s => E.e1rm(s.weight, s.reps))) : metric === 'weight' ? Math.max(...h.sets.map(s => s.weight || 0)) : metric === 'volume' ? h.sets.reduce((a, s) => a + (s.weight || 0) * s.reps, 0) : Math.max(...h.sets.map(s => s.reps));
@@ -452,7 +501,7 @@ function exDetailScreen() {
     <header class="top"><button class="icon-btn" data-a="tab" data-v="progress">${ICON.back}</button><span></span><span></span></header>
     <div class="exhead">${muscleIcon(ex.primary, ex.secondary, 64)}<div><h1>${ex.name}</h1><small class="muted">${ex.reason}</small></div></div>
     <div class="grid3"><section class="card stat"><small>e1RM</small><b class="c-blue">${b.e1rm ? E.fmtKg(Math.round(b.e1rm * 10) / 10) : '–'}</b></section><section class="card stat"><small>Max weight</small><b class="c-orange">${b.weight || '–'}</b></section><section class="card stat"><small>Max reps</small><b class="c-green">${b.reps || '–'}</b></section></div>
-    <section class="card">${seg('metric', ex.loading === 'bodyweight' ? [['reps', 'Reps']] : [['e1rm', 'e1RM'], ['weight', 'Weight'], ['volume', 'Volume'], ['reps', 'Reps']], metric)}
+    <section class="card">${seg('metric', ex.loading === 'bodyweight' ? [['reps', 'Reps']] : [['weight', 'Top weight'], ['e1rm', 'e1RM'], ['volume', 'Volume'], ['reps', 'Reps']], metric)}
       ${lineChart(pts, { unit: metric === 'reps' ? unitOf(ex) || 'reps' : 'kg', prs })}${seg('range', [['1m', '1M'], ['3m', '3M'], ['6m', '6M'], ['all', 'All']], range)}</section>
     <div class="chips pad"><button class="chip ${boosted ? 'on' : ''}" data-a="boost" data-v="${id}">${ICON.heart} ${boosted ? 'Boosted' : 'Boost'}</button><button class="chip ${excluded ? 'on danger' : ''}" data-a="exclude" data-v="${id}">${excluded ? 'Excluded' : 'Exclude'}</button>
       ${bar != null && ex.loading === 'barbell' ? `<button class="chip" data-a="barOverride" data-v="${id}">Bar ${bar} kg</button>` : ''}</div>
@@ -771,6 +820,7 @@ const A = {
   restStop: () => { S.active.rest = null; persistActive(); render(); },
   restCycle: (d) => { const e = currentSession().exercises[d.v]; const ex = EX[e.exId]; const opts = [60, 90, 120, 150, 180, 240]; const cur = e.rest ?? ex.rest; e.rest = opts[(opts.indexOf(cur) + 1) % opts.length] || 90; persistActive(); render(); },
   exMenu: (d, ev) => { ev.stopPropagation(); S.sheet = { type: 'menu', i: Number(d.v) }; render(); },
+  toggleAllLifts: () => { S.view.allLifts = !S.view.allLifts; render(); },
   busyLater: (d) => { const a = S.active; const i = Number(d.v); if (!a || i >= a.exercises.length - 1) return;
     const x = a.exercises;
     // Break any superset touching the two exercises being swapped.
