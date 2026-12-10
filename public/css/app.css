@@ -345,3 +345,9 @@ button.mobchk { padding: 0; }
 .sumline { margin: 12px 0 0; }
 .chart.bars { height: 140px; } .chart.bars rect.bar { fill: var(--accent); opacity: .35; stroke: none; } .chart.bars rect.bar.cur { opacity: 1; }
 .pill.ok { background: rgba(34,197,94,.15); color: #22c55e; }
+/* v2.6.1 workout time */
+.timeedit { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; background: none; border: 0; padding: 0 0 12px; color: inherit; text-align: left; }
+.timeedit u { text-decoration: none; color: var(--accent); }
+.field { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; } .field span { font-size: 13px; color: var(--muted); }
+.field input { width: 100%; background: var(--card2); border: 1px solid transparent; border-radius: var(--r-sm); color: var(--text); font: 500 17px var(--sans); padding: 12px 14px; -webkit-appearance: none; appearance: none; min-height: 48px; }
+.autofin { display: flex; flex-direction: column; align-items: stretch; gap: 12px; } .autofin .row { gap: 8px; justify-content: flex-start; }

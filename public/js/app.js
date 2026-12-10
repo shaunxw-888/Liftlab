@@ -168,7 +168,7 @@ function setupScreen(first) {
       ${bw ? `<p class="muted small">Last: ${bw.kg} kg on ${shortDate(bw.at)}</p>` : ''}</section>
       <section class="card"><h3>Excluded exercises</h3>${S.excluded.length ? S.excluded.map(id => `<div class="row"><span>${EX[id]?.name || id}</span><button class="btn small" data-a="unexclude" data-v="${id}">Restore</button></div>`).join('') : '<p class="muted small">None</p>'}</section>` : ''}
     <button class="btn primary big wide" data-a="saveSetup" ${S.busy ? 'disabled' : ''}>${S.busy === 'goals' ? '<span class="spinner sm"></span> Claude is updating your plan' : first ? 'Build my week' : 'Save'}</button>
-    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.6</p>' : ''}
+    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.6.1</p>' : ''}
     <div class="spacer"></div></div>`;
 }
 
@@ -220,6 +220,7 @@ function homeScreen() {
   const worst = Object.entries(ready).filter(([m]) => m !== 'neck').sort((a, b) => a[1] - b[1]).slice(0, 2);
   return `<div class="screen">
     <header class="top col"><span class="cap">${new Date().toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' })}</span><h1>This week</h1></header>
+    ${S.autoFin ? `<section class="card note autofin"><div class="grow"><b>Workout auto-finished</b><small class="sub">No sets logged after ${clock(S.autoFin.endedAt)}, so it was saved ending then.</small></div><div class="row tight nopad"><button class="btn small" data-a="autoFinOk">OK</button><button class="btn small primary" data-a="autoFinResume">Resume</button></div></section>` : ''}
     <div class="weekbar" id="weekbar" data-done="${done.length}">${segs}</div><p class="sub">${done.length} of ${total} sessions done</p>
     ${S.active ? `<button class="card resume" data-a="openSession"><span class="cap accent">In progress</span><b>${esc(S.active.name)}</b><small>Tap to resume</small></button>` : ''}
     ${cards.length ? upNext : `<section class="card hero center-text"><h2>Week done</h2><p class="sub">All ${total} sessions complete. Rest up, or add an extra one.</p><button class="btn wide" data-a="extraSession">Extra session</button></section>`}
@@ -375,7 +376,7 @@ function summaryScreen() {
   return `<div class="screen">
     <header class="top"><button class="icon-btn" data-a="tab" data-v="${S.view.from || 'train'}">${ICON.back}</button><span></span><button class="icon-btn danger" data-a="deleteWorkout" data-v="${w.id}">${ICON.trash}</button></header>
     <input class="title-input" id="wname" data-id="${w.id}" value="${esc(w.name)}">
-    <p class="mono accent big">${fmtDur(st.dur)}</p><p class="muted pad">${new Date(w.startedAt).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p>
+    <button class="timeedit" data-a="editTime" data-v="${w.id}"><span class="mono accent big">${fmtDur(st.dur)}</span><span class="muted">${new Date(w.startedAt).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · <u>Edit</u></span></button>
     <section class="card stats4">
       <div><small>Volume</small><b class="c-blue">${st.vol.toLocaleString()} kg</b></div>
       <div><small>Sets</small><b class="c-orange">${st.sets}</b></div>
@@ -557,6 +558,14 @@ function sheetHtml() {
     const cur = S.soreness[sh.m]?.level || 'fresh';
     inner = `<h3>${MUSCLES[sh.m]}</h3><p class="muted small">Only needed if the estimate feels wrong.</p>
       <div class="rir"><button class="g ${cur === 'fresh' ? 'sel' : ''}" data-a="setSore" data-v="fresh">Fresh</button><button class="y ${cur === 'bit' ? 'sel' : ''}" data-a="setSore" data-v="bit">Bit sore</button><button class="r ${cur === 'very' ? 'sel' : ''}" data-a="setSore" data-v="very">Very sore</button></div>`;
+  } else if (sh.type === 'wtime') {
+    const w = S.workouts.find(x => x.id === sh.id);
+    const pad = (n) => String(n).padStart(2, '0'); const d = new Date(w.startedAt);
+    const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    inner = `<h3>Workout time</h3>
+      <label class="field"><span>Started</span><input type="datetime-local" id="wtStart" value="${local}"></label>
+      <label class="field"><span>Length (minutes)</span><input id="wtMin" inputmode="numeric" pattern="[0-9]*" value="${Math.round((w.endedAt - w.startedAt) / 60000)}"></label>
+      <button class="btn primary big wide" data-a="saveTime" data-v="${w.id}">Save</button>`;
   } else if (sh.type === 'finish') {
     inner = `<h3>Unfinished sets</h3><p class="muted">You have ${sh.left} sets not ticked off.</p>
       <button class="btn primary big wide" data-a="doFinish">Save completed sets only</button><button class="btn big wide" data-a="closeSheet">Keep going</button>`;
@@ -661,17 +670,37 @@ function applyAdjust() {
   e.adjusted = true; e.target = { ...e.target, weight: sh.weight, reason: sh.up ? 'Bumped up today: first set felt easy' : 'Dropped today to stay in range' };
   S.sheet = null; persistActive(); advanceAfterSet(sh.i);
 }
-function finishWorkout() {
+// Time of the last ticked set in a workout (null if none have a timestamp).
+function lastSetAt(w) { let t = 0; w.exercises.forEach(e => e.sets.forEach(s => { if (s.done && s.at > t) t = s.at; })); return t || null; }
+const IDLE_MS = 60 * 60e3, TAIL_MS = 2 * 60e3;
+const clock = (t) => new Date(t).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
+// Finish a workout that was left running: ends it at the last ticked set + 2 min.
+function checkStale() {
+  const a = S.active; if (!a || !S.loaded) return;
+  const lastSet = lastSetAt(a); if (!lastSet) return;
+  const last = Math.max(lastSet, a.resumedAt || 0); if (Date.now() - last < IDLE_MS) return;
+  const snap = structuredClone(a);
+  finishWorkout({ endAt: last === lastSet ? last + TAIL_MS : last, auto: true });
+  const w = S.workouts.find(x => x.id === a.id);
+  if (w) S.autoFin = { id: w.id, endedAt: w.endedAt, snap };
+  S.view = { name: 'home' }; render();
+}
+// One-off repair of saved workouts that were left running before auto-finish existed.
+function repairLongWorkouts() {
+  S.workouts.forEach(w => { const last = lastSetAt(w); if (last && w.endedAt && w.endedAt - last > IDLE_MS) { w.endedAt = last + TAIL_MS; DB.saveWorkout(S, w); } });
+}
+function finishWorkout(opts = {}) {
   const a = S.active; const left = a.exercises.reduce((n, e) => n + e.sets.filter(s => !s.done && !s.warmup).length, 0);
-  if (left && S.sheet?.type !== 'finish') { S.sheet = { type: 'finish', left }; return render(); }
-  S.sheet = null;
-  const w = { id: a.id, name: a.name, templateKey: a.templateKey, type: a.type, startedAt: a.startedAt, endedAt: Date.now(),
+  if (left && !opts.auto && S.sheet?.type !== 'finish') { S.sheet = { type: 'finish', left }; return render(); }
+  if (!opts.auto) S.sheet = null;
+  const w = { id: a.id, name: a.name, templateKey: a.templateKey, type: a.type, startedAt: a.startedAt, endedAt: opts.endAt || Date.now(),
     exercises: a.exercises.map(e => ({ exId: e.exId, target: e.target, rir: e.rir || e.firstRir || null, lowered: !!e.lowered, sets: e.sets.filter(s => s.done) })).filter(e => e.sets.length) };
   const under = w.exercises.filter(e => e.lowered || (e.target?.reps && e.sets.filter(s => !s.warmup).some(s => s.reps < e.target.reps - 1))).length;
   w.rough = under >= 2 || !!a.trimmed;
   if (!w.exercises.length) { S.active = null; persistActive(); S.view = { name: 'home' }; toast('Nothing logged, workout discarded'); return render(); }
   S.workouts.unshift(w); S.active = null; persistActive();
   DB.saveWorkout(S, w);
+  if (opts.auto) return;
   S.view = { name: 'summary', id: w.id, from: 'train' }; render();
 }
 
@@ -820,6 +849,18 @@ const A = {
   restStop: () => { S.active.rest = null; persistActive(); render(); },
   restCycle: (d) => { const e = currentSession().exercises[d.v]; const ex = EX[e.exId]; const opts = [60, 90, 120, 150, 180, 240]; const cur = e.rest ?? ex.rest; e.rest = opts[(opts.indexOf(cur) + 1) % opts.length] || 90; persistActive(); render(); },
   exMenu: (d, ev) => { ev.stopPropagation(); S.sheet = { type: 'menu', i: Number(d.v) }; render(); },
+  editTime: (d) => { S.sheet = { type: 'wtime', id: d.v }; render(); },
+  saveTime: (d) => { const w = S.workouts.find(x => x.id === d.v); if (!w) return;
+    const st = new Date(document.getElementById('wtStart').value).getTime(); const min = Number(document.getElementById('wtMin').value);
+    if (!st || !(min > 0) || min > 600) return toast('Check the start time and length');
+    const shift = st - w.startedAt; // move set timestamps with the workout so recovery stays right
+    if (shift) w.exercises.forEach(e => e.sets.forEach(s => { if (s.at) s.at += shift; }));
+    w.startedAt = st; w.endedAt = st + min * 60000;
+    S.workouts.sort((a, b) => b.startedAt - a.startedAt);
+    DB.saveWorkout(S, w); S.sheet = null; toast('Time updated'); render(); },
+  autoFinOk: () => { S.autoFin = null; render(); },
+  autoFinResume: () => { const f = S.autoFin; if (!f) return; S.workouts = S.workouts.filter(w => w.id !== f.id); DB.removeWorkout(S, f.id);
+    S.active = { ...f.snap, resumedAt: Date.now() }; S.autoFin = null; persistActive(); S.view = { name: 'session' }; render(); },
   toggleAllLifts: () => { S.view.allLifts = !S.view.allLifts; render(); },
   busyLater: (d) => { const a = S.active; const i = Number(d.v); if (!a || i >= a.exercises.length - 1) return;
     const x = a.exercises;
@@ -1070,7 +1111,8 @@ function tick() {
   if (left <= 0 && !r.notified) { r.notified = true; beep(); toast(`${ICON.check} Rest for ${r.exName} is up`, 'ok'); a.rest = null; persistActive(); render(); }
 }
 setInterval(tick, 250);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkStale(); render(); } });
+setInterval(checkStale, 60e3);
 
 // ---------------- boot ----------------
 const cache = DB.readCache();
@@ -1090,8 +1132,8 @@ DB.onAuth(async (user) => {
     S.workouts = [...workouts, ...missing].sort((a, b) => b.startedAt - a.startedAt);
     missing.forEach(w => DB.saveWorkout(S, w));
     if (!profile && S.settings) DB.saveProfile(S);
-    S.loaded = true; DB.writeCache(S); render();
-  } catch (e) { console.warn('load failed', e); S.loaded = true; render(); }
+    S.loaded = true; repairLongWorkouts(); DB.writeCache(S); checkStale(); render();
+  } catch (e) { console.warn('load failed', e); S.loaded = true; checkStale(); render(); }
 });
 function applyProfile(p) {
   for (const k of DB.PROFILE_KEYS) if (p[k] != null) S[k] = p[k];
