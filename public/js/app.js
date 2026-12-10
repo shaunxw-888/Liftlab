@@ -168,7 +168,7 @@ function setupScreen(first) {
       ${bw ? `<p class="muted small">Last: ${bw.kg} kg on ${shortDate(bw.at)}</p>` : ''}</section>
       <section class="card"><h3>Excluded exercises</h3>${S.excluded.length ? S.excluded.map(id => `<div class="row"><span>${EX[id]?.name || id}</span><button class="btn small" data-a="unexclude" data-v="${id}">Restore</button></div>`).join('') : '<p class="muted small">None</p>'}</section>` : ''}
     <button class="btn primary big wide" data-a="saveSetup" ${S.busy ? 'disabled' : ''}>${S.busy === 'goals' ? '<span class="spinner sm"></span> Claude is updating your plan' : first ? 'Build my week' : 'Save'}</button>
-    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.6.1</p>' : ''}
+    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.6.2</p>' : ''}
     <div class="spacer"></div></div>`;
 }
 
@@ -672,7 +672,7 @@ function applyAdjust() {
 }
 // Time of the last ticked set in a workout (null if none have a timestamp).
 function lastSetAt(w) { let t = 0; w.exercises.forEach(e => e.sets.forEach(s => { if (s.done && s.at > t) t = s.at; })); return t || null; }
-const IDLE_MS = 60 * 60e3, TAIL_MS = 2 * 60e3;
+const IDLE_MS = 45 * 60e3, TAIL_MS = 2 * 60e3;
 const clock = (t) => new Date(t).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
 // Finish a workout that was left running: ends it at the last ticked set + 2 min.
 function checkStale() {
