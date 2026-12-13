@@ -70,6 +70,7 @@ function render() {
   const sc = document.querySelector('.screen'); const key = JSON.stringify(S.view);
   const same = key === lastViewKey;
   const keep = sc && same ? sc.scrollTop : 0;
+  const car = document.getElementById('carousel'); const keepCar = car && same ? car.scrollLeft : null;
   const depth = DEPTH[S.view.name] ?? 0, prevDepth = DEPTH[lastViewName] ?? 0;
   const anim = same ? '' : depth > prevDepth ? 'push' : depth < prevDepth ? 'pop' : 'fade';
   lastViewKey = key; lastViewName = S.view.name;
@@ -82,6 +83,8 @@ function render() {
   $app.innerHTML = body + (showTabs ? miniBar() + tabBar() : '') + sheetHtml() + holdHtml() + `<div id="toast"></div>`;
   renderToast();
   const nsc = document.querySelector('.screen'); if (nsc) { nsc.scrollTop = keep; if (anim) nsc.classList.add('anim-' + anim); }
+  const nc = document.getElementById('carousel');
+  if (nc) { if (keepCar != null) nc.scrollLeft = keepCar; else { const t = nc.children[Number(nc.dataset.start) || 0]; if (t) nc.scrollLeft = t.offsetLeft - (nc.clientWidth - t.offsetWidth) / 2; } syncWeekbar(); }
   tick();
 }
 
@@ -168,7 +171,7 @@ function setupScreen(first) {
       ${bw ? `<p class="muted small">Last: ${bw.kg} kg on ${shortDate(bw.at)}</p>` : ''}</section>
       <section class="card"><h3>Excluded exercises</h3>${S.excluded.length ? S.excluded.map(id => `<div class="row"><span>${EX[id]?.name || id}</span><button class="btn small" data-a="unexclude" data-v="${id}">Restore</button></div>`).join('') : '<p class="muted small">None</p>'}</section>` : ''}
     <button class="btn primary big wide" data-a="saveSetup" ${S.busy ? 'disabled' : ''}>${S.busy === 'goals' ? '<span class="spinner sm"></span> Claude is updating your plan' : first ? 'Build my week' : 'Save'}</button>
-    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.6.2</p>' : ''}
+    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.6.3</p>' : ''}
     <div class="spacer"></div></div>`;
 }
 
@@ -185,9 +188,20 @@ function homeScreen() {
   const relDay = (t) => { const d = Math.round((E.dayStart(now) - E.dayStart(t)) / 864e5); return d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; };
   const skipped = S.gameSkips.includes(E.weekKey(now));
   const typeLabel = (c) => c.type === 'full' ? 'Full body' : c.type === 'upper' ? 'Upper body' : 'Lower body + core';
+  // Finished sessions sit to the left of the carousel; it opens on the recommended card.
+  const doneCards = [...done].sort((a, b) => a.startedAt - b.startedAt).map(w => {
+    const st = E.workoutStats(w); const spm = E.setsPerMuscle([w]);
+    const top = Object.entries(spm).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([m]) => MUSCLES[m]);
+    return `<section class="card hero donecard">
+      <div class="row nopad"><span class="cap ok">${ICON.check} Done · ${dayName(w.startedAt)}</span>${st.prs ? `<span class="pill gold">${ICON.trophy} ${st.prs}</span>` : ''}</div>
+      <h2>${top.join(', ') || esc(w.name)}</h2><p class="sub">${esc(w.name)}</p>
+      <div class="stats3"><div><b>${fmtDur(st.dur)}</b><small>time</small></div><div><b>${st.sets}</b><small>sets</small></div><div><b>${st.vol >= 1000 ? (st.vol / 1000).toFixed(1) + 't' : st.vol + 'kg'}</b><small>volume</small></div></div>
+      <button class="btn big wide" data-a="viewWorkout" data-v="${w.id}">View summary</button>
+    </section>`; }).join('');
+  const weekDone = `<section class="card hero center-text"><h2>Week done</h2><p class="sub">All ${total} sessions complete. Rest up, or add an extra one.</p><button class="btn wide" data-a="extraSession">Extra session</button></section>`;
   let upNext = '';
-  if (cards.length) {
-    upNext = `<div class="carousel" id="carousel">${cards.map((c, ci) => {
+  {
+    upNext = `<div class="carousel" id="carousel" data-start="${done.length}">${doneCards}${cards.length ? '' : weekDone}${cards.map((c, ci) => {
     const mins = S.cardMin[c.key] || Number(S.settings.minutes) || 60;
     const p = E.generateSession(S, c, { minutes: mins, now });
     const sets = p.exercises.reduce((a, e) => a + e.sets.filter(s => !s.warmup).length, 0);
@@ -223,7 +237,7 @@ function homeScreen() {
     ${S.autoFin ? `<section class="card note autofin"><div class="grow"><b>Workout auto-finished</b><small class="sub">No sets logged after ${clock(S.autoFin.endedAt)}, so it was saved ending then.</small></div><div class="row tight nopad"><button class="btn small" data-a="autoFinOk">OK</button><button class="btn small primary" data-a="autoFinResume">Resume</button></div></section>` : ''}
     <div class="weekbar" id="weekbar" data-done="${done.length}">${segs}</div><p class="sub">${done.length} of ${total} sessions done</p>
     ${S.active ? `<button class="card resume" data-a="openSession"><span class="cap accent">In progress</span><b>${esc(S.active.name)}</b><small>Tap to resume</small></button>` : ''}
-    ${cards.length ? upNext : `<section class="card hero center-text"><h2>Week done</h2><p class="sub">All ${total} sessions complete. Rest up, or add an extra one.</p><button class="btn wide" data-a="extraSession">Extra session</button></section>`}
+    ${upNext}
     ${cards.length > 1 ? `<span class="cap block">Remaining this week · tap to pick</span><div class="list">${later}</div>` : ''}
     ${mobCard}
     <button class="card recov" data-a="recoveryOpen"><div class="mini">${recoveryMap(ready, 120)}</div><div class="grow"><span class="cap">Recovery</span><b>${worst[0][1] >= 85 ? 'Fully recovered' : `${MUSCLES[worst[0][0]]} ${worst[0][1]}%`}</b><small>${worst[0][1] >= 85 ? 'Every muscle is ready' : `${MUSCLES[worst[1][0]]} ${worst[1][1]}% · tap for details`}</small></div>${ICON.chev}</button>
@@ -992,7 +1006,7 @@ function syncWeekbar() {
   const c = document.getElementById('carousel'), bar = document.getElementById('weekbar'); if (!c || !bar) return;
   const mid = c.scrollLeft + c.clientWidth / 2; let best = 0, bd = 1e9;
   [...c.children].forEach((card, k) => { const d = Math.abs(card.offsetLeft + card.offsetWidth / 2 - mid); if (d < bd) { bd = d; best = k; } });
-  const seg = Number(bar.dataset.done) + best;
+  const seg = best;
   bar.querySelectorAll('i').forEach((el, k) => el.classList.toggle('cur', k === seg));
 }
 let swRaf = 0;

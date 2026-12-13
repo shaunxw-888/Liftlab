@@ -351,3 +351,4 @@ button.mobchk { padding: 0; }
 .field { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; } .field span { font-size: 13px; color: var(--muted); }
 .field input { width: 100%; background: var(--card2); border: 1px solid transparent; border-radius: var(--r-sm); color: var(--text); font: 500 17px var(--sans); padding: 12px 14px; -webkit-appearance: none; appearance: none; min-height: 48px; }
 .autofin { display: flex; flex-direction: column; align-items: stretch; gap: 12px; } .autofin .row { gap: 8px; justify-content: flex-start; }
+.card.hero.donecard { border-color: var(--line); } .donecard .cap.ok { color: #22c55e; display: inline-flex; gap: 6px; align-items: center; } .donecard .cap.ok svg { width: 14px; height: 14px; }
