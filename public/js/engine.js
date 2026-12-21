@@ -132,6 +132,17 @@ export function weeklyTarget(m, state) {
   if (g.strength && !g.muscle) t *= 0.85;
   return Math.max(0, Math.round(t + biasFor(state, m)));
 }
+// Carry-over from last week: half of each muscle's shortfall, capped at +30% of its target.
+// A fully missed week (no workouts) carries nothing: treat it as a deload.
+export function carryOver(state, now = Date.now(), ratios = false) {
+  const ws = weekStart(now); const prev = (state.workouts || []).filter(w => w.startedAt >= ws - 7 * DAY && w.startedAt < ws);
+  const out = {}; if (!prev.length) return out;
+  const done = setsPerMuscle(prev);
+  Object.keys(WEEKLY).forEach(m => { const t = weeklyTarget(m, state); if (!t) return;
+    const short = t - (done[m] || 0); if (short < 2) return;
+    const add = Math.min(Math.round(short / 2), Math.ceil(t * 0.3)); if (add >= 1) out[m] = ratios ? Math.min(1, short / t) : add; });
+  return out;
+}
 export function planWeek(settings) {
   const days = Math.min(6, Math.max(2, Number(settings?.days) || 3));
   const types = PLANS[days];
@@ -161,8 +172,16 @@ export function sessionCards(state, now = Date.now()) {
   const ready = readiness(state, now);
   const rel = gameRelation(state, now);
   const remaining = plan.filter(p => !doneKeys.has(p.key));
+  // Muscles still short from last week that haven't been caught up yet this week.
+  const carry = carryOver(state, now); const doneThis = setsPerMuscle(done);
+  const ratio = carryOver(state, now, true);
+  const key3Ratio = (ms) => ms.reduce((a, m) => a + (owed[m] ? ratio[m] : 0), 0) / ms.length;
+  const owed = Object.fromEntries(Object.entries(carry).filter(([m, n]) => (doneThis[m] || 0) < n));
   const cards = remaining.map(p => {
     const muscles = [...new Set(SLOTS[p.type][p.variant])];
+    const catchup = muscles.filter(m => owed[m]).sort((a, b) => owed[b] - owed[a]);
+    // Bonus by how short this card's main muscles were last week (0 to 50).
+    const catchBonus = Math.round(50 * key3Ratio(SLOTS[p.type][p.variant].slice(0, 3)));
     const key3 = muscles.slice(0, 3);
     const score = Math.round(key3.reduce((a, m) => a + ready[m], 0) / key3.length);
     let note = null, penalty = 0;
@@ -170,7 +189,7 @@ export function sessionCards(state, now = Date.now()) {
       note = rel === 'before' ? 'Game tomorrow: save your legs' : rel === 'game' ? 'Game day: legs not recommended' : 'Day after game: legs still recovering';
       penalty = p.type === 'lower' ? 50 : 25;
     }
-    return { ...p, muscles, score, note, rank: score - penalty, perMuscle: Object.fromEntries(key3.map(m => [m, ready[m]])) };
+    return { ...p, muscles, score, note, catchup: catchup.slice(0, 3).map(m => [m, owed[m]]), rank: score - penalty + catchBonus, perMuscle: Object.fromEntries(key3.map(m => [m, ready[m]])) };
   });
   cards.sort((a, b) => b.rank - a.rank);
   return { cards, done, plan, total: plan.length };
@@ -381,8 +400,9 @@ export function generateSession(state, tpl, opts = {}) {
     }
   }
 
+  const carry = carryOver(state, now);
   slots.forEach((m, idx) => {
-    const wk = weeklyTarget(m, state); if (!wk) return;
+    const wk0 = weeklyTarget(m, state); if (!wk0) return; const wk = wk0 + (carry[m] || 0);
     let n;
     if (inPlan) {
       const need = Math.max(0, wk - (doneSets[m] || 0));

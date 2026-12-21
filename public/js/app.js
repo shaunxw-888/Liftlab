@@ -171,7 +171,7 @@ function setupScreen(first) {
       ${bw ? `<p class="muted small">Last: ${bw.kg} kg on ${shortDate(bw.at)}</p>` : ''}</section>
       <section class="card"><h3>Excluded exercises</h3>${S.excluded.length ? S.excluded.map(id => `<div class="row"><span>${EX[id]?.name || id}</span><button class="btn small" data-a="unexclude" data-v="${id}">Restore</button></div>`).join('') : '<p class="muted small">None</p>'}</section>` : ''}
     <button class="btn primary big wide" data-a="saveSetup" ${S.busy ? 'disabled' : ''}>${S.busy === 'goals' ? '<span class="spinner sm"></span> Claude is updating your plan' : first ? 'Build my week' : 'Save'}</button>
-    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.6.3</p>' : ''}
+    ${!first ? '<button class="btn ghost wide" data-a="signOut">Sign out</button><p class="muted small center-text">Liftlab v2.7</p>' : ''}
     <div class="spacer"></div></div>`;
 }
 
@@ -210,6 +210,7 @@ function homeScreen() {
       <h2>${c.muscles.slice(0, 4).map(m => MUSCLES[m]).join(', ')}</h2>
       <div class="ready-row">${Object.entries(c.perMuscle).map(([m, r]) => `<span class="rchip" style="--c:${heatColor(r)}">${MUSCLES[m]} ${r}%</span>`).join('')}</div>
       ${c.note ? `<div class="note warn">${c.note}</div>` : ''}
+      ${c.catchup?.length ? `<div class="note catch">Catching up from last week: ${c.catchup.map(([m, n]) => `+${n} ${MUSCLES[m].toLowerCase()}`).join(', ')}</div>` : ''}
       <div class="stats3"><div><b>${p.exercises.length}</b><small>exercises</small></div><div><b>${sets}</b><small>sets</small></div><div><b>${mins}</b><small>min budget</small></div></div>
       <div class="seg small">${[30, 45, 60, 75, 90].map(m => `<button class="${m === mins ? 'on' : ''}" data-a="cardMin" data-k="${c.key}" data-v="${m}">${m}</button>`).join('')}</div>
       <button class="btn primary big wide" data-a="openCard" data-k="${c.key}">${S.active ? 'View session' : 'Start session'}</button>
@@ -220,7 +221,7 @@ function homeScreen() {
     const legs = ['quads', 'hamstrings', 'glutes'].filter(m => c.muscles.includes(m));
     const low = Object.entries(c.perMuscle).sort((a, b) => a[1] - b[1])[0];
     const status = c.note ? ['Not today', 'warn'] : c.score < 70 ? ['Recovering', 'warn'] : ['Ready', ''];
-    return `<button class="listrow" data-a="cardFocus" data-k="${c.key}"><div class="grow"><b>${typeLabel(c)}</b><small>${c.note || `${MUSCLES[low[0]]} ${low[1]}%`}</small></div><span class="status ${status[1]}">${status[0]}</span>${ICON.chev}</button>`;
+    return `<button class="listrow" data-a="cardFocus" data-k="${c.key}"><div class="grow"><b>${typeLabel(c)}</b><small>${c.note || (c.catchup?.length ? `Catching up: ${c.catchup.map(([m]) => MUSCLES[m]).join(', ')}` : `${MUSCLES[low[0]]} ${low[1]}%`)}</small></div><span class="status ${status[1]}">${status[0]}</span>${ICON.chev}</button>`;
   }).join('');
   const mobOn = E.goalsOf(S).mobility && S.settings.mobilityMode !== 'before';
   let mobCard = '';
