@@ -319,10 +319,28 @@ function estimateStart(state, exId, reps, now) {
   return { weight: Math.max(inc, roundTo(w, inc)), reason: 'First time: conservative starting weight. Adjust if needed' };
 }
 
-export function warmups(ex, weight) {
+// Warm-ups only ever ADD plates towards the working set: each one is the bar plus the
+// first few plates of the working stack (heaviest first), so no plate swaps between sets.
+export function warmups(ex, weight, state = {}) {
   if (!weight || ex.type !== 'compound' || !['barbell', 'plate'].includes(ex.loading) || weight < 40) return [];
-  const bar = ex.bar === 'olympic' ? 20 : 0;
-  return [[0.5, 8], [0.7, 5], [0.85, 3]].map(([p, r]) => ({ weight: Math.max(bar, roundTo(weight * p, incFor(ex))), reps: r, warmup: true, done: false }));
+  const pb = plateBreakdown(ex, weight, state);
+  const repsFor = (f) => f < 0.6 ? 8 : f < 0.8 ? 5 : 3;
+  if (!pb || !pb.ok || !pb.perSide.length) { // weight can't be built from plates: old percentage method
+    const bar = ex.bar === 'olympic' ? 20 : 0;
+    return [[0.5, 8], [0.7, 5], [0.85, 3]].map(([p, r]) => ({ weight: Math.max(bar, roundTo(weight * p, incFor(ex))), reps: r, warmup: true, done: false }));
+  }
+  const loads = []; let sum = pb.bar;
+  if (pb.bar > 0) loads.push(pb.bar);
+  pb.perSide.slice(0, -1).forEach(p => { sum += 2 * p; loads.push(Math.round(sum * 100) / 100); });
+  let cand = loads.filter(l => l > 0 && l < weight && (l === pb.bar || (l >= weight * 0.25 && l <= weight * 0.9)));
+  cand = [...new Set(cand)];
+  if (cand.length > 3) { // pick the steps closest to ~50/70/85%, in order
+    const pick = []; let lo = -1;
+    for (const f of [0.5, 0.7, 0.85]) { const opts = cand.filter(l => l > lo && !pick.includes(l)); if (!opts.length) break;
+      const best = opts.reduce((a, b) => Math.abs(b - weight * f) < Math.abs(a - weight * f) ? b : a); pick.push(best); lo = best; }
+    cand = pick;
+  }
+  return cand.map(l => ({ weight: l, reps: repsFor(l / weight), warmup: true, done: false }));
 }
 
 // ---------- generation ----------
@@ -481,7 +499,7 @@ export function generateSession(state, tpl, opts = {}) {
 export function buildItem(state, exId, nSets, now = Date.now(), withWarmups = false, heavy = false) {
   const ex = EX[exId]; const t = suggestTarget(state, exId, now, heavy);
   const sets = [];
-  if (withWarmups) sets.push(...warmups(ex, t.weight));
+  if (withWarmups) sets.push(...warmups(ex, t.weight, state));
   for (let i = 0; i < nSets; i++) sets.push({ weight: t.weight, reps: t.reps, done: false });
   const recent = exerciseHistory(state, exId, now).some(h => now - h.at < 10 * DAY);
   return { exId, target: t, sets, adjusted: false, lowered: false, heavy, isNew: !recent && (state.workouts || []).length > 0 };
