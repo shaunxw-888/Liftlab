@@ -243,9 +243,20 @@ export function repRange(ex, state, heavy = false) {
   if (heavyOk && (heavy || (g.strength && !g.muscle))) return [4, 6];
   return ex.reps;
 }
-export function incFor(ex) { return ex.inc || 2.5; }
+// Bar and plate-loaded lifts move in 5 kg steps (2.5 kg a side): no 1.25 kg plates.
+const loaded = (ex) => ex.loading === 'barbell' || ex.loading === 'plate';
+export function incFor(ex) { return loaded(ex) ? Math.max(5, ex.inc || 5) : (ex.inc || 2.5); }
 
 export function suggestTarget(state, exId, now = Date.now(), heavy = false) {
+  const t = suggestTargetRaw(state, exId, now, heavy); const ex = EX[exId];
+  if (t && t.weight && loaded(ex)) { const bar = barWeight(ex, state) ?? 0; // keep (weight - bar) a multiple of 5
+    const w = Math.max(bar || 5, bar + Math.round((t.weight - bar) / 5) * 5);
+    // ~2.5 kg is about one rep: rounding the weight up costs a rep, rounding down adds one.
+    if (w > t.weight && t.reps > 1) t.reps -= 1; else if (w < t.weight) t.reps += 1;
+    t.weight = w; }
+  return t;
+}
+function suggestTargetRaw(state, exId, now = Date.now(), heavy = false) {
   const ex = EX[exId];
   const [lo, hi] = repRange(ex, state, heavy); const inc = incFor(ex);
   let hist = exerciseHistory(state, exId, now);
@@ -515,7 +526,7 @@ export function swapOptions(state, exId, inSession = []) {
 }
 
 // ---------- plates ----------
-export const PLATES = [20, 15, 10, 5, 2.5, 1.25]; // 25s skipped: not reliably available at Shaun's gym
+export const PLATES = [20, 15, 10, 5, 2.5]; // 25s skipped: not reliably available at Shaun's gym
 export const PLATE_COLOURS = { 25: '#e5484d', 20: '#3b82f6', 15: '#f5c518', 10: '#22c55e', 5: '#ececec', 2.5: '#c9c9d0', 1.25: '#6b6b73' };
 export const PLATE_TEXT = { 25: '#4a0d0f', 20: '#06224d', 15: '#3d2e00', 10: '#052e14', 5: '#2a2a2f', 2.5: '#26262b', 1.25: '#f4f4f5' };
 export const PLATE_HEIGHT = { 25: 58, 20: 56, 15: 48, 10: 42, 5: 36, 2.5: 34, 1.25: 34 };
