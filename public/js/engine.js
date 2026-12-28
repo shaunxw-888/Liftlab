@@ -247,8 +247,47 @@ export function repRange(ex, state, heavy = false) {
 const loaded = (ex) => ex.loading === 'barbell' || ex.loading === 'plate';
 export function incFor(ex) { return loaded(ex) ? Math.max(5, ex.inc || 5) : (ex.inc || 2.5); }
 
+// ---- machine weight stacks: learn the real steps from what has been logged ----
+// Life Fitness stacks are pound-based (e.g. 15 lb = 6.8 kg plates), often with a small add-on dial.
+const LB = 0.45359237;
+const STEPS = [5, 15 * LB, 7, 10 * LB, 20 * LB, 10, 2.5, 25 * LB, 4.5, 7.5 * LB, 5 * LB, 6, 7.5, 12.5 * LB];
+const ADDONS = [0, 2.5, 5 * LB, 3.75, 7.5 * LB, 10 * LB, 5, 1.25];
+const r1 = (x) => Math.round(x * 10) / 10;
+export function machineGrid(state, exId, now = Date.now()) {
+  const ex = EX[exId]; if (!ex || !['machine', 'cable'].includes(ex.loading)) return null;
+  const hist = exerciseHistory(state, exId, now).slice(0, 6);
+  // Weights newest first. Older logs may hold app-suggested weights the machine can't do,
+  // so a stack only needs to fit an unbroken run of the most recent sessions.
+  const sess = hist.map(h => [...new Set(h.sets.map(x => x.weight).filter(w => w > 0))]).filter(x => x.length);
+  if (!sess.length) return null;
+  const fits = (w, st, a) => [0, a].some(o => { const k = Math.round((w - o) / st); return k >= 1 && Math.abs(r1(k * st + o) - w) <= 0.051; });
+  let best = null;
+  for (const st of STEPS) for (const a of ADDONS) {
+    if (a && a >= st) continue;
+    let run = 0; for (const ws of sess) { if (ws.every(w => fits(w, st, a))) run++; else break; }
+    if (!run) continue;
+    const score = run - (a ? 0.5 : 0); // prefer no add-on when it fits just as well
+    if (!best || score > best.score + 1e-9) best = { st, a, score };
+  }
+  if (!best) return null;
+  const vals = new Set(); for (let k = 1; k * best.st <= 250; k++) { vals.add(r1(k * best.st)); if (best.a) vals.add(r1(k * best.st + best.a)); }
+  return [...vals].sort((x, y) => x - y);
+}
 export function suggestTarget(state, exId, now = Date.now(), heavy = false) {
   const t = suggestTargetRaw(state, exId, now, heavy); const ex = EX[exId];
+  const grid = t && t.weight ? machineGrid(state, exId, now) : null;
+  if (grid) {
+    const last = exerciseHistory(state, exId, now)[0]; const top = last ? Math.max(...last.sets.map(x => x.weight || 0)) : 0;
+    if (t.weight > top && top) { // going up: the next setting(s) on this stack
+      const up = grid.filter(v => v > top + 0.05); const n = t.weight - top > incFor(ex) * 1.5 ? 1 : 0;
+      if (up.length) t.weight = up[Math.min(n, up.length - 1)];
+    } else if (t.weight !== top) {
+      const near = grid.reduce((a, b) => Math.abs(b - t.weight) < Math.abs(a - t.weight) ? b : a);
+      if (near > t.weight + 0.05 && t.reps > t.lo) t.reps -= 1; else if (near < t.weight - 0.05 && t.reps < t.hi) t.reps += 1;
+      t.weight = near;
+    }
+    return t;
+  }
   if (t && t.weight && loaded(ex)) { const bar = barWeight(ex, state) ?? 0; // keep (weight - bar) a multiple of 5
     const w = Math.max(bar || 5, bar + Math.round((t.weight - bar) / 5) * 5);
     // ~2.5 kg is about one rep: rounding the weight up costs a rep, rounding down adds one.
